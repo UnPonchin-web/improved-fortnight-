@@ -60,7 +60,7 @@ let p2HoldingDir = null;
 let p1Charge = 0;
 let p2Charge = 0;
 
-// ブラウザ標準 WebSocket 直接通信用（外部ライブラリ完全不要）
+// ブラウザ標準 WebSocket 直接通信用
 let ws = null;
 let roomTopic = '';
 const myClientId = 'tofu_' + Math.random().toString(36).substring(2, 10);
@@ -112,7 +112,6 @@ if (p2NameInput && p2NameDisplay) {
 function getPlayerName(playerNum) {
   return playerNum === 1 ? p1Name : p2Name;
 }
-
 // アバターカスタム反映
 document.querySelectorAll('.avatar-opt').forEach(sel => {
   sel.addEventListener('change', () => {
@@ -150,7 +149,8 @@ applyCustomStageBtn.addEventListener('click', () => {
     if (isPlaying) startBattle();
   }
 });
-// オンラインパスワード接続設定（外部ライブラリ不要・ブラウザ標準WebSocket直接実装）
+
+// オンラインパスワード接続設定（ホスト1P完全同期方式）
 playModeSelect.addEventListener('change', () => {
   const isOnline = playModeSelect.value === 'online';
   roomPassInput.disabled = !isOnline;
@@ -160,7 +160,6 @@ playModeSelect.addEventListener('change', () => {
   if (p2Group) p2Group.style.display = isOnline ? 'none' : 'flex';
 });
 
-// 軽量MQTTパケット生成（外部ライブラリなしで公開ブローカーと直接会話）
 function encodeMqttStr(str) {
   const bytes = new TextEncoder().encode(str);
   const out = new Uint8Array(2 + bytes.length);
@@ -174,10 +173,7 @@ function concatBytes(...arrays) {
   const total = arrays.reduce((sum, a) => sum + a.length, 0);
   const res = new Uint8Array(total);
   let offset = 0;
-  for (const a of arrays) {
-    res.set(a, offset);
-    offset += a.length;
-  }
+  for (const a of arrays) { res.set(a, offset); offset += a.length; }
   return res;
 }
 
@@ -194,33 +190,25 @@ function encodeRemLen(len) {
 
 function sendMqttConnect(socket, clientId) {
   const proto = encodeMqttStr('MQTT');
-  const header = new Uint8Array([4, 2, 0, 60]); // v3.1.1, cleanSession, keepAlive 60s
+  const header = new Uint8Array([4, 2, 0, 60]);
   const payload = encodeMqttStr(clientId);
   const body = concatBytes(proto, header, payload);
   socket.send(concatBytes(new Uint8Array([0x10]), encodeRemLen(body.length), body));
 }
 
 function sendMqttSubscribe(socket, topic) {
-  const packetId = new Uint8Array([0, 1]);
-  const topicBytes = encodeMqttStr(topic);
-  const qos = new Uint8Array([0]);
-  const body = concatBytes(packetId, topicBytes, qos);
+  const body = concatBytes(new Uint8Array([0, 1]), encodeMqttStr(topic), new Uint8Array([0]));
   socket.send(concatBytes(new Uint8Array([0x82]), encodeRemLen(body.length), body));
 }
 
 function sendMqttPublish(socket, topic, messageStr) {
-  const topicBytes = encodeMqttStr(topic);
-  const msgBytes = new TextEncoder().encode(messageStr);
-  const body = concatBytes(topicBytes, msgBytes);
+  const body = concatBytes(encodeMqttStr(topic), new TextEncoder().encode(messageStr));
   socket.send(concatBytes(new Uint8Array([0x30]), encodeRemLen(body.length), body));
 }
 
 connectBtn.addEventListener('click', () => {
   const rawPass = roomPassInput.value.trim();
-  if (!rawPass) {
-    connStatus.textContent = '合言葉を入力してください！';
-    return;
-  }
+  if (!rawPass) { connStatus.textContent = '合言葉を入力してください！'; return; }
   if (ws) ws.close();
 
   roomTopic = 'tofu_rhythm_jp/' + encodeURIComponent(rawPass);
@@ -229,31 +217,23 @@ connectBtn.addEventListener('click', () => {
   ws = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
   ws.binaryType = 'arraybuffer';
 
-  ws.onopen = () => {
-    sendMqttConnect(ws, myClientId);
-  };
+  ws.onopen = () => sendMqttConnect(ws, myClientId);
 
   ws.onmessage = (event) => {
     const data = new Uint8Array(event.data);
     const packetType = data[0] >> 4;
 
     if (packetType === 2) {
-      // CONNACK受信 -> ルーム購読開始
       sendMqttSubscribe(ws, roomTopic);
       myOnlineRole = 1;
       connStatus.textContent = `【1P待機中】合言葉「${rawPass}」で入室待ち...`;
       setTimeout(() => syncOnline({ type: 'HELLO' }), 200);
     } else if (packetType === 3) {
-      // PUBLISH受信 -> JSON抽出
       const text = new TextDecoder().decode(data);
       const jsonStart = text.indexOf('{');
       if (jsonStart === -1) return;
       let msg;
-      try {
-        msg = JSON.parse(text.slice(jsonStart));
-      } catch (e) {
-        return;
-      }
+      try { msg = JSON.parse(text.slice(jsonStart)); } catch (e) { return; }
       if (msg.sender === myClientId) return;
 
       if (msg.type === 'HELLO') {
@@ -280,24 +260,25 @@ connectBtn.addEventListener('click', () => {
       } else if (msg.type === 'HOLD') {
         if (msg.player === 1) p1HoldingDir = msg.dir;
         else p2HoldingDir = msg.dir;
+      } else if (msg.type === 'SYNC_STEP') {
+        // ホスト(1P)からのフェーズ進行同期
+        attacker = msg.attacker;
+        updateRoleBadges();
+        prepareNextStep(msg.nextPhase, true);
+      } else if (msg.type === 'TURN_RESULT') {
+        // ホスト(1P)が計算した確定勝敗・HP・演出を2Pに完全反映
+        applySyncedTurnResult(msg);
       } else if (msg.type === 'AVATAR') {
         const target = msg.player === '1' ? p1Tofu : p2Tofu;
         target.dataset[msg.part] = msg.val;
       } else if (msg.type === 'NAME') {
-        if (msg.player === 1) {
-          p1Name = msg.name;
-          if (p1NameDisplay) p1NameDisplay.textContent = p1Name;
-        } else {
-          p2Name = msg.name;
-          if (p2NameDisplay) p2NameDisplay.textContent = p2Name;
-        }
+        if (msg.player === 1) { p1Name = msg.name; if (p1NameDisplay) p1NameDisplay.textContent = p1Name; }
+        else { p2Name = msg.name; if (p2NameDisplay) p2NameDisplay.textContent = p2Name; }
       }
     }
   };
 
-  ws.onerror = () => {
-    connStatus.textContent = `サーバー接続エラー：再試行してください`;
-  };
+  ws.onerror = () => { connStatus.textContent = `サーバー接続エラー：再試行してください`; };
 });
 
 function syncOnline(data) {
@@ -307,7 +288,6 @@ function syncOnline(data) {
   }
 }
 
-// バトル開始＆UI更新
 startBtn.addEventListener('click', startBattle);
 
 function startBattle() {
@@ -330,7 +310,7 @@ function initBattleState() {
   updateRoleBadges();
   isPlaying = true;
   lastFrameTime = performance.now();
-  prepareNextStep('LEAD');
+  prepareNextStep('LEAD', false);
   loop();
 }
 
@@ -361,7 +341,7 @@ function updateRoleBadges() {
     p1RoleEl.className = 'role-badge defender';
   }
 }
-function prepareNextStep(nextPhase) {
+function prepareNextStep(nextPhase, isFromHost) {
   turnPhase = nextPhase;
   const mult = rhythmPattern[patternIndex % rhythmPattern.length];
   patternIndex++;
@@ -408,6 +388,11 @@ function prepareNextStep(nextPhase) {
     }
   }
   stepStartTime = performance.now();
+
+  // オンライン時は1P(ホスト)から2Pへフェーズ進行を通知
+  if (!isFromHost && playModeSelect.value === 'online' && myOnlineRole === 1) {
+    syncOnline({ type: 'SYNC_STEP', nextPhase: turnPhase, attacker });
+  }
 }
 
 window.addEventListener('keydown', (e) => {
@@ -515,23 +500,27 @@ function loop() {
   pulseRing.style.width = size + 'px';
   pulseRing.style.height = size + 'px';
 
-  if (elapsed >= currentStepDuration) {
+  // オンライン時は1P(ホスト)のみがターン進行と勝敗判定を確定させる（2Pは同期受信で動く）
+  const isHostOrLocal = (playModeSelect.value === 'local') || (myOnlineRole === 1);
+
+  if (isHostOrLocal && elapsed >= currentStepDuration) {
     if (isFeintStep) {
-      prepareNextStep(turnPhase);
+      prepareNextStep(turnPhase, false);
     } else if (turnPhase === 'LEAD') {
       if (!leadDir) {
         attacker = attacker === 1 ? 2 : 1;
         updateRoleBadges();
         playTone(300, 'triangle', 0.08);
-        prepareNextStep('LEAD');
+        prepareNextStep('LEAD', false);
         centerPrompt.textContent = 'PASS! TURN CHANGE';
       } else {
-        prepareNextStep('REACT');
+        // 2Pが反応する猶予として通信ラグ分(+120ms)を1P側に少しだけ待たせる
+        prepareNextStep('REACT', false);
       }
     } else {
       if (leadDir) resolveTurn();
       if (p1Hp <= 0 || p2Hp <= 0) { finishBattle(); return; }
-      prepareNextStep('LEAD');
+      prepareNextStep('LEAD', false);
     }
   }
   animId = requestAnimationFrame(loop);
@@ -539,29 +528,34 @@ function loop() {
 
 function resolveTurn() {
   const defender = attacker === 1 ? 2 : 1;
+  let promptMsg = '';
+  let actionType = 'NONE'; // 'P1_ATK', 'P2_ATK', 'GUARD'
+
   if (!reactDir) {
     const dmg = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 23 : 16);
     dealDamage(defender, dmg);
     animateAttack(attacker, defender);
-    centerPrompt.textContent = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'TOO SLOW! HIT!');
-    return;
-  }
-  if (reactDir === OPPOSITE[leadDir]) {
+    actionType = attacker === 1 ? 'P1_ATK' : 'P2_ATK';
+    promptMsg = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'TOO SLOW! HIT!');
+  } else if (reactDir === OPPOSITE[leadDir]) {
     const counterDmg = chargeLevel === 2 ? 32 : (chargeLevel === 1 ? 25 : 20);
     dealDamage(attacker, counterDmg);
     animateAttack(defender, attacker);
-    centerPrompt.textContent = chargeLevel === 2 ? 'MAX COUNTER!!' : 'COUNTER!!';
+    actionType = defender === 1 ? 'P1_ATK' : 'P2_ATK';
+    promptMsg = chargeLevel === 2 ? 'MAX COUNTER!!' : 'COUNTER!!';
     attacker = defender;
     updateRoleBadges();
   } else if (reactDir === leadDir) {
     if (chargeLevel === 2) {
       dealDamage(defender, 18);
       animateAttack(attacker, defender);
-      centerPrompt.textContent = '★GUARD CRUSH!!';
+      actionType = attacker === 1 ? 'P1_ATK' : 'P2_ATK';
+      promptMsg = '★GUARD CRUSH!!';
     } else {
       p1Tofu.classList.add('guard-pose');
       p2Tofu.classList.add('guard-pose');
-      centerPrompt.textContent = 'GUARD! TURN CHANGE';
+      actionType = 'GUARD';
+      promptMsg = 'GUARD! TURN CHANGE';
       playTone(880, 'triangle', 0.1);
       attacker = defender;
       updateRoleBadges();
@@ -570,7 +564,45 @@ function resolveTurn() {
     const dmg = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 22 : 15);
     dealDamage(defender, dmg);
     animateAttack(attacker, defender);
-    centerPrompt.textContent = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'MISS! HIT!');
+    actionType = attacker === 1 ? 'P1_ATK' : 'P2_ATK';
+    promptMsg = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'MISS! HIT!');
+  }
+
+  centerPrompt.textContent = promptMsg;
+
+  // ホスト(1P)の確定結果を2Pへ送信して完全同期
+  syncOnline({
+    type: 'TURN_RESULT',
+    p1Hp,
+    p2Hp,
+    attacker,
+    actionType,
+    promptMsg
+  });
+}
+
+function applySyncedTurnResult(msg) {
+  p1Hp = msg.p1Hp;
+  p2Hp = msg.p2Hp;
+  attacker = msg.attacker;
+  updateHpUI();
+  updateRoleBadges();
+  centerPrompt.textContent = msg.promptMsg;
+
+  if (msg.actionType === 'P1_ATK') {
+    animateAttack(1, 2);
+    playTone(160, 'sawtooth', 0.15);
+  } else if (msg.actionType === 'P2_ATK') {
+    animateAttack(2, 1);
+    playTone(160, 'sawtooth', 0.15);
+  } else if (msg.actionType === 'GUARD') {
+    p1Tofu.classList.add('guard-pose');
+    p2Tofu.classList.add('guard-pose');
+    playTone(880, 'triangle', 0.1);
+  }
+
+  if (p1Hp <= 0 || p2Hp <= 0) {
+    finishBattle();
   }
 }
 
@@ -632,7 +664,13 @@ function releaseVirtualButton(player, dir) {
 document.querySelectorAll('.dpad-btn').forEach(btn => {
   const player = Number(btn.dataset.player);
   const dir = btn.dataset.dir;
-  btn.addEventListener('touchstart', (e) => { e.preventDefault(); btn.classList.add('pressed'); pressVirtualButton(player, dir); }, { passive: false });
+
+  btn.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    btn.classList.add('pressed');
+    pressVirtualButton(player, dir);
+  }, { passive: false });
+
   btn.addEventListener('touchend', (e) => {
     e.preventDefault();
     btn.classList.remove('pressed');
