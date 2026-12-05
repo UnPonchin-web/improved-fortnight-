@@ -261,12 +261,10 @@ connectBtn.addEventListener('click', () => {
         if (msg.player === 1) p1HoldingDir = msg.dir;
         else p2HoldingDir = msg.dir;
       } else if (msg.type === 'SYNC_STEP') {
-        // ホスト(1P)からのフェーズ進行同期
         attacker = msg.attacker;
         updateRoleBadges();
         prepareNextStep(msg.nextPhase, true);
       } else if (msg.type === 'TURN_RESULT') {
-        // ホスト(1P)が計算した確定勝敗・HP・演出を2Pに完全反映
         applySyncedTurnResult(msg);
       } else if (msg.type === 'AVATAR') {
         const target = msg.player === '1' ? p1Tofu : p2Tofu;
@@ -389,7 +387,6 @@ function prepareNextStep(nextPhase, isFromHost) {
   }
   stepStartTime = performance.now();
 
-  // オンライン時は1P(ホスト)から2Pへフェーズ進行を通知
   if (!isFromHost && playModeSelect.value === 'online' && myOnlineRole === 1) {
     syncOnline({ type: 'SYNC_STEP', nextPhase: turnPhase, attacker });
   }
@@ -500,36 +497,44 @@ function loop() {
   pulseRing.style.width = size + 'px';
   pulseRing.style.height = size + 'px';
 
-  // オンライン時は1P(ホスト)のみがターン進行と勝敗判定を確定させる（2Pは同期受信で動く）
+  // 2Pも輪っかが止まらないよう自律進行し、HP確定計算だけ1P(ホスト)が行う
   const isHostOrLocal = (playModeSelect.value === 'local') || (myOnlineRole === 1);
 
-  if (isHostOrLocal && elapsed >= currentStepDuration) {
+  if (elapsed >= currentStepDuration) {
     if (isFeintStep) {
-      prepareNextStep(turnPhase, false);
+      prepareNextStep(turnPhase, !isHostOrLocal);
     } else if (turnPhase === 'LEAD') {
       if (!leadDir) {
-        attacker = attacker === 1 ? 2 : 1;
-        updateRoleBadges();
-        playTone(300, 'triangle', 0.08);
-        prepareNextStep('LEAD', false);
-        centerPrompt.textContent = 'PASS! TURN CHANGE';
+        if (isHostOrLocal) {
+          attacker = attacker === 1 ? 2 : 1;
+          updateRoleBadges();
+          playTone(300, 'triangle', 0.08);
+          prepareNextStep('LEAD', false);
+          centerPrompt.textContent = 'PASS! TURN CHANGE';
+        } else {
+          // 2P側も止まらずに次のステップへ進み、1Pからの同期データで補正される
+          prepareNextStep('LEAD', true);
+        }
       } else {
-        // 2Pが反応する猶予として通信ラグ分(+120ms)を1P側に少しだけ待たせる
-        prepareNextStep('REACT', false);
+        prepareNextStep('REACT', !isHostOrLocal);
       }
     } else {
-      if (leadDir) resolveTurn();
-      if (p1Hp <= 0 || p2Hp <= 0) { finishBattle(); return; }
-      prepareNextStep('LEAD', false);
+      if (isHostOrLocal) {
+        if (leadDir) resolveTurn();
+        if (p1Hp <= 0 || p2Hp <= 0) { finishBattle(); return; }
+        prepareNextStep('LEAD', false);
+      } else {
+        // 2P側も輪っかを止めずに次のLEADへ進む（HP・勝敗はTURN_RESULT受信で即座に上書き）
+        prepareNextStep('LEAD', true);
+      }
     }
   }
   animId = requestAnimationFrame(loop);
 }
-
 function resolveTurn() {
   const defender = attacker === 1 ? 2 : 1;
   let promptMsg = '';
-  let actionType = 'NONE'; // 'P1_ATK', 'P2_ATK', 'GUARD'
+  let actionType = 'NONE';
 
   if (!reactDir) {
     const dmg = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 23 : 16);
@@ -570,7 +575,6 @@ function resolveTurn() {
 
   centerPrompt.textContent = promptMsg;
 
-  // ホスト(1P)の確定結果を2Pへ送信して完全同期
   syncOnline({
     type: 'TURN_RESULT',
     p1Hp,
