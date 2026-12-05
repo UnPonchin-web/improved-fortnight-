@@ -60,9 +60,9 @@ let p2HoldingDir = null;
 let p1Charge = 0;
 let p2Charge = 0;
 
-// MQTT 高速リアルタイム通信用
-let mqttClient = null;
-let mqttTopic = '';
+// ブラウザ標準 WebSocket 直接通信用（外部ライブラリ完全不要）
+let ws = null;
+let roomTopic = '';
 const myClientId = 'tofu_' + Math.random().toString(36).substring(2, 10);
 let myOnlineRole = 1;
 
@@ -150,7 +150,7 @@ applyCustomStageBtn.addEventListener('click', () => {
     if (isPlaying) startBattle();
   }
 });
-// オンラインパスワード接続設定（WebSocket高速ブローカー方式）
+// オンラインパスワード接続設定（外部ライブラリ不要・ブラウザ標準WebSocket直接実装）
 playModeSelect.addEventListener('change', () => {
   const isOnline = playModeSelect.value === 'online';
   roomPassInput.disabled = !isOnline;
@@ -160,92 +160,150 @@ playModeSelect.addEventListener('change', () => {
   if (p2Group) p2Group.style.display = isOnline ? 'none' : 'flex';
 });
 
+// 軽量MQTTパケット生成（外部ライブラリなしで公開ブローカーと直接会話）
+function encodeMqttStr(str) {
+  const bytes = new TextEncoder().encode(str);
+  const out = new Uint8Array(2 + bytes.length);
+  out[0] = (bytes.length >> 8) & 0xff;
+  out[1] = bytes.length & 0xff;
+  out.set(bytes, 2);
+  return out;
+}
+
+function concatBytes(...arrays) {
+  const total = arrays.reduce((sum, a) => sum + a.length, 0);
+  const res = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    res.set(a, offset);
+    offset += a.length;
+  }
+  return res;
+}
+
+function encodeRemLen(len) {
+  const bytes = [];
+  do {
+    let b = len % 128;
+    len = Math.floor(len / 128);
+    if (len > 0) b |= 128;
+    bytes.push(b);
+  } while (len > 0);
+  return new Uint8Array(bytes);
+}
+
+function sendMqttConnect(socket, clientId) {
+  const proto = encodeMqttStr('MQTT');
+  const header = new Uint8Array([4, 2, 0, 60]); // v3.1.1, cleanSession, keepAlive 60s
+  const payload = encodeMqttStr(clientId);
+  const body = concatBytes(proto, header, payload);
+  socket.send(concatBytes(new Uint8Array([0x10]), encodeRemLen(body.length), body));
+}
+
+function sendMqttSubscribe(socket, topic) {
+  const packetId = new Uint8Array([0, 1]);
+  const topicBytes = encodeMqttStr(topic);
+  const qos = new Uint8Array([0]);
+  const body = concatBytes(packetId, topicBytes, qos);
+  socket.send(concatBytes(new Uint8Array([0x82]), encodeRemLen(body.length), body));
+}
+
+function sendMqttPublish(socket, topic, messageStr) {
+  const topicBytes = encodeMqttStr(topic);
+  const msgBytes = new TextEncoder().encode(messageStr);
+  const body = concatBytes(topicBytes, msgBytes);
+  socket.send(concatBytes(new Uint8Array([0x30]), encodeRemLen(body.length), body));
+}
+
 connectBtn.addEventListener('click', () => {
   const rawPass = roomPassInput.value.trim();
   if (!rawPass) {
     connStatus.textContent = '合言葉を入力してください！';
     return;
   }
-  if (typeof mqtt === 'undefined') {
-    connStatus.textContent = '通信ライブラリ読込エラー(index.html確認)';
-    return;
-  }
-  if (mqttClient) mqttClient.end(true);
+  if (ws) ws.close();
 
-  const safePass = encodeURIComponent(rawPass);
-  mqttTopic = 'tofu_rhythm_battle_jp/room/' + safePass;
+  roomTopic = 'tofu_rhythm_jp/' + encodeURIComponent(rawPass);
   connStatus.textContent = `サーバー接続中...`;
 
-  mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-    clientId: myClientId,
-    clean: true,
-    connectTimeout: 5000
-  });
+  ws = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
+  ws.binaryType = 'arraybuffer';
 
-  mqttClient.on('connect', () => {
-    mqttClient.subscribe(mqttTopic, () => {
+  ws.onopen = () => {
+    sendMqttConnect(ws, myClientId);
+  };
+
+  ws.onmessage = (event) => {
+    const data = new Uint8Array(event.data);
+    const packetType = data[0] >> 4;
+
+    if (packetType === 2) {
+      // CONNACK受信 -> ルーム購読開始
+      sendMqttSubscribe(ws, roomTopic);
       myOnlineRole = 1;
       connStatus.textContent = `【1P待機中】合言葉「${rawPass}」で入室待ち...`;
-      syncOnline({ type: 'HELLO' });
-    });
-  });
+      setTimeout(() => syncOnline({ type: 'HELLO' }), 200);
+    } else if (packetType === 3) {
+      // PUBLISH受信 -> JSON抽出
+      const text = new TextDecoder().decode(data);
+      const jsonStart = text.indexOf('{');
+      if (jsonStart === -1) return;
+      let msg;
+      try {
+        msg = JSON.parse(text.slice(jsonStart));
+      } catch (e) {
+        return;
+      }
+      if (msg.sender === myClientId) return;
 
-  mqttClient.on('message', (topic, payload) => {
-    let msg;
-    try {
-      msg = JSON.parse(payload.toString());
-    } catch (e) {
-      return;
-    }
-    if (msg.sender === myClientId) return;
-
-    if (msg.type === 'HELLO') {
-      myOnlineRole = 1;
-      connStatus.textContent = `マッチング成功！2Pが入室しました（あなたは1P）`;
-      syncOnline({ type: 'WELCOME' });
-      syncOnline({ type: 'NAME', player: 1, name: p1Name });
-      syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
-      syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
-      syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
-    } else if (msg.type === 'WELCOME') {
-      myOnlineRole = 2;
-      connStatus.textContent = `マッチング成功！入室完了（あなたは2P）`;
-      syncOnline({ type: 'NAME', player: 2, name: p2Name });
-      syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
-      syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
-      syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
-    } else if (msg.type === 'START') {
-      bpm = msg.bpm;
-      rhythmPattern = msg.rhythmPattern;
-      initBattleState();
-    } else if (msg.type === 'INPUT') {
-      handlePlayerInput(msg.player, msg.dir, msg.chargeLevel, true);
-    } else if (msg.type === 'HOLD') {
-      if (msg.player === 1) p1HoldingDir = msg.dir;
-      else p2HoldingDir = msg.dir;
-    } else if (msg.type === 'AVATAR') {
-      const target = msg.player === '1' ? p1Tofu : p2Tofu;
-      target.dataset[msg.part] = msg.val;
-    } else if (msg.type === 'NAME') {
-      if (msg.player === 1) {
-        p1Name = msg.name;
-        if (p1NameDisplay) p1NameDisplay.textContent = p1Name;
-      } else {
-        p2Name = msg.name;
-        if (p2NameDisplay) p2NameDisplay.textContent = p2Name;
+      if (msg.type === 'HELLO') {
+        myOnlineRole = 1;
+        connStatus.textContent = `マッチング成功！2Pが入室しました（あなたは1P）`;
+        syncOnline({ type: 'WELCOME' });
+        syncOnline({ type: 'NAME', player: 1, name: p1Name });
+        syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
+        syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
+        syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
+      } else if (msg.type === 'WELCOME') {
+        myOnlineRole = 2;
+        connStatus.textContent = `マッチング成功！入室完了（あなたは2P）`;
+        syncOnline({ type: 'NAME', player: 2, name: p2Name });
+        syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
+        syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
+        syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
+      } else if (msg.type === 'START') {
+        bpm = msg.bpm;
+        rhythmPattern = msg.rhythmPattern;
+        initBattleState();
+      } else if (msg.type === 'INPUT') {
+        handlePlayerInput(msg.player, msg.dir, msg.chargeLevel, true);
+      } else if (msg.type === 'HOLD') {
+        if (msg.player === 1) p1HoldingDir = msg.dir;
+        else p2HoldingDir = msg.dir;
+      } else if (msg.type === 'AVATAR') {
+        const target = msg.player === '1' ? p1Tofu : p2Tofu;
+        target.dataset[msg.part] = msg.val;
+      } else if (msg.type === 'NAME') {
+        if (msg.player === 1) {
+          p1Name = msg.name;
+          if (p1NameDisplay) p1NameDisplay.textContent = p1Name;
+        } else {
+          p2Name = msg.name;
+          if (p2NameDisplay) p2NameDisplay.textContent = p2Name;
+        }
       }
     }
-  });
+  };
 
-  mqttClient.on('error', () => {
-    connStatus.textContent = `通信エラーが発生しました。再接続してください`;
-  });
+  ws.onerror = () => {
+    connStatus.textContent = `サーバー接続エラー：再試行してください`;
+  };
 });
 
 function syncOnline(data) {
-  if (playModeSelect.value === 'online' && mqttClient && mqttClient.connected && mqttTopic) {
+  if (playModeSelect.value === 'online' && ws && ws.readyState === WebSocket.OPEN && roomTopic) {
     data.sender = myClientId;
-    mqttClient.publish(mqttTopic, JSON.stringify(data));
+    sendMqttPublish(ws, roomTopic, JSON.stringify(data));
   }
 }
 
