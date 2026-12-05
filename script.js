@@ -149,7 +149,7 @@ applyCustomStageBtn.addEventListener('click', () => {
   }
 });
 
-// オンラインパスワード接続設定（PeerJS）
+// オンラインパスワード接続設定（STUNサーバー＆日本語合言葉対応版）
 playModeSelect.addEventListener('change', () => {
   const isOnline = playModeSelect.value === 'online';
   roomPassInput.disabled = !isOnline;
@@ -160,25 +160,39 @@ playModeSelect.addEventListener('change', () => {
 });
 
 connectBtn.addEventListener('click', () => {
-  const pass = roomPassInput.value.trim();
-  if (!pass) return;
+  const rawPass = roomPassInput.value.trim();
+  if (!rawPass) {
+    connStatus.textContent = '合言葉を入力してください！';
+    return;
+  }
   if (peer) peer.destroy();
 
-  const roomId = 'tofu-rhythm-battle-room-' + pass;
-  connStatus.textContent = `ルーム「${pass}」に接続中...`;
+  const safeId = btoa(encodeURIComponent(rawPass)).replace(/[^a-zA-Z0-9]/g, '');
+  const roomId = 'tofu-battle-' + safeId;
 
-  peer = new Peer(roomId);
+  const peerConfig = {
+    config: {
+      iceServers: [
+        { urls: 'stun:https://google.com' },
+        { urls: 'stun:https://google.com' },
+        { urls: 'stun:https://google.com' }
+      ]
+    }
+  };
+
+  connStatus.textContent = `ルーム「${rawPass}」に接続中...`;
+  peer = new Peer(roomId, peerConfig);
 
   peer.on('open', () => {
     myOnlineRole = 1;
-    connStatus.textContent = `ルーム「${pass}」作成完了！相手の入室待ち(あなたは1P)`;
+    connStatus.textContent = `【1P待機中】合言葉「${rawPass}」で相手の入室待ち...`;
   });
 
   peer.on('connection', (incomingConn) => {
     conn = incomingConn;
     setupPeerEvents();
     conn.on('open', () => {
-      connStatus.textContent = `2Pが入室しました！バトル開始できます`;
+      connStatus.textContent = `マッチング成功！2Pが入室しました（BATTLE STARTを押してください）`;
       syncOnline({ type: 'NAME', player: 1, name: p1Name });
       syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
       syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
@@ -189,13 +203,13 @@ connectBtn.addEventListener('click', () => {
   peer.on('error', (err) => {
     if (err.type === 'unavailable-id') {
       peer.destroy();
-      peer = new Peer();
+      peer = new Peer(peerConfig);
       peer.on('open', () => {
         myOnlineRole = 2;
-        conn = peer.connect(roomId);
+        conn = peer.connect(roomId, { reliable: true });
         setupPeerEvents();
         conn.on('open', () => {
-          connStatus.textContent = `ルーム「${pass}」に入室完了！(あなたは2P)`;
+          connStatus.textContent = `マッチング成功！ルーム「${rawPass}」に入室しました（あなたは2P）`;
           syncOnline({ type: 'NAME', player: 2, name: p2Name });
           syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
           syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
@@ -203,7 +217,7 @@ connectBtn.addEventListener('click', () => {
         });
       });
     } else {
-      connStatus.textContent = `通信エラー: 別の合言葉で試してください`;
+      connStatus.textContent = `接続エラー (${err.type})：再読み込みして試してください`;
     }
   });
 });
