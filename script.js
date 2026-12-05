@@ -49,7 +49,7 @@ let isFeintStep = false;
 let turnPhase = 'LEAD';
 let attacker = 1;
 let leadDir = null;
-let chargeLevel = 0; // 0:通常, 1:半チャージ(50%以上), 2:フルチャージ(100%)
+let chargeLevel = 0;
 let reactDir = null;
 
 let p1Hp = 100;
@@ -60,7 +60,9 @@ let p2HoldingDir = null;
 let p1Charge = 0;
 let p2Charge = 0;
 
-let channel = null;
+// PeerJS オンライン同期用
+let peer = null;
+let conn = null;
 let myOnlineRole = 1;
 
 const P1_KEYS = { KeyW: 'UP', KeyS: 'DOWN', KeyA: 'LEFT', KeyD: 'RIGHT' };
@@ -147,7 +149,7 @@ applyCustomStageBtn.addEventListener('click', () => {
   }
 });
 
-// オンラインパスワード接続設定
+// オンラインパスワード接続設定（PeerJS）
 playModeSelect.addEventListener('change', () => {
   const isOnline = playModeSelect.value === 'online';
   roomPassInput.disabled = !isOnline;
@@ -160,21 +162,55 @@ playModeSelect.addEventListener('change', () => {
 connectBtn.addEventListener('click', () => {
   const pass = roomPassInput.value.trim();
   if (!pass) return;
-  if (channel) channel.close();
-  channel = new BroadcastChannel('tofu_rhythm_' + pass);
-  myOnlineRole = 1;
-  connStatus.textContent = `ルーム「${pass}」待機中... (別タブで同パス接続可)`;
+  if (peer) peer.destroy();
 
-  channel.onmessage = (e) => {
-    const msg = e.data;
-    if (msg.type === 'JOIN') {
-      myOnlineRole = 1;
-      connStatus.textContent = `接続完了！あなたは1Pです`;
-      channel.postMessage({ type: 'WELCOME' });
-    } else if (msg.type === 'WELCOME') {
-      myOnlineRole = 2;
-      connStatus.textContent = `接続完了！あなたは2Pです`;
-    } else if (msg.type === 'START') {
+  const roomId = 'tofu-rhythm-battle-room-' + pass;
+  connStatus.textContent = `ルーム「${pass}」に接続中...`;
+
+  peer = new Peer(roomId);
+
+  peer.on('open', () => {
+    myOnlineRole = 1;
+    connStatus.textContent = `ルーム「${pass}」作成完了！相手の入室待ち(あなたは1P)`;
+  });
+
+  peer.on('connection', (incomingConn) => {
+    conn = incomingConn;
+    setupPeerEvents();
+    conn.on('open', () => {
+      connStatus.textContent = `2Pが入室しました！バトル開始できます`;
+      syncOnline({ type: 'NAME', player: 1, name: p1Name });
+      syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
+      syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
+      syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
+    });
+  });
+
+  peer.on('error', (err) => {
+    if (err.type === 'unavailable-id') {
+      peer.destroy();
+      peer = new Peer();
+      peer.on('open', () => {
+        myOnlineRole = 2;
+        conn = peer.connect(roomId);
+        setupPeerEvents();
+        conn.on('open', () => {
+          connStatus.textContent = `ルーム「${pass}」に入室完了！(あなたは2P)`;
+          syncOnline({ type: 'NAME', player: 2, name: p2Name });
+          syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
+          syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
+          syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
+        });
+      });
+    } else {
+      connStatus.textContent = `通信エラー: 別の合言葉で試してください`;
+    }
+  });
+});
+
+function setupPeerEvents() {
+  conn.on('data', (msg) => {
+    if (msg.type === 'START') {
       bpm = msg.bpm;
       rhythmPattern = msg.rhythmPattern;
       initBattleState();
@@ -195,12 +231,15 @@ connectBtn.addEventListener('click', () => {
         if (p2NameDisplay) p2NameDisplay.textContent = p2Name;
       }
     }
-  };
-  channel.postMessage({ type: 'JOIN' });
-});
+  });
+
+  conn.on('close', () => {
+    connStatus.textContent = `相手との接続が切れました`;
+  });
+}
 
 function syncOnline(data) {
-  if (playModeSelect.value === 'online' && channel) channel.postMessage(data);
+  if (playModeSelect.value === 'online' && conn && conn.open) conn.send(data);
 }
 
 // バトル開始＆UI更新
