@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>豆腐リズム格闘 - 2P対戦</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="game-container">
+    <!-- オンライン対戦・モード設定バー -->
+    <div id="top-bar">
+      <div class="room-box">
+        <label>対戦モード:</label>
+        <select id="play-mode">
+          <option value="local">ローカル2P (1台のPC/スマホ)</option>
+          <option value="online">オンラインパスワード対戦</option>
+        </select>
+        <input type="text" id="room-pass" placeholder="合言葉を入力 (例: tofu123)" maxlength="12" disabled>
+        <button id="connect-btn" disabled>ルーム接続</button>
+        <span id="conn-status">ローカル待機中</span>
+      </div>
+      <button id="start-btn" class="primary-btn">BATTLE START!</button>
+    </div>
+
+    <!-- ステージ選択＆カスタムリズム設定 -->
+    <div id="stage-bar">
+      <div class="stage-presets">
+        <button class="stage-btn active" data-bpm="125" data-pattern="1,1,1,1">STAGE 1: 標準 (4拍)</button>
+        <button class="stage-btn" data-bpm="135" data-pattern="1,1,1,0.5,0.5">STAGE 2: 変拍子 (3+2)</button>
+        <button class="stage-btn" data-bpm="140" data-pattern="1,0,1,0.7">STAGE 3: フェイント休符</button>
+        <button id="toggle-custom-stage">? ステージ自由カスタム</button>
+      </div>
+      <div id="custom-stage-panel" class="hidden">
+        <label>BPM: <input type="number" id="custom-bpm" value="130" min="60" max="240"></label>
+        <label>リズム倍率(1=通常, 0.5=倍速, 0=休符): 
+          <input type="text" id="custom-pattern" value="1,1,0.5,0.5,0">
+        </label>
+        <button id="apply-custom-stage">適用</button>
+      </div>
+    </div>
+
+    <!-- HP & ターン表示 -->
+    <div id="hud">
+      <div class="hp-box">
+        <div class="player-header">
+          <span id="p1-name-display" class="p-tag">1P豆腐</span>
+          <span id="p1-role" class="role-badge">先出し</span>
+        </div>
+        <div class="hp-bar-bg"><div id="p1-hp" class="hp-bar"></div></div>
+      </div>
+
+      <div id="turn-info">
+        <div id="phase-text">READY</div>
+        <div id="sub-text">STARTを押して対戦開始</div>
+      </div>
+
+      <div class="hp-box">
+        <div class="player-header">
+          <span id="p2-role" class="role-badge">後出し</span>
+          <span id="p2-name-display" class="p-tag">2P豆腐</span>
+        </div>
+        <div class="hp-bar-bg"><div id="p2-hp" class="hp-bar"></div></div>
+      </div>
+    </div>
+
+    <!-- バトルステージ -->
+    <div id="arena">
+      <!-- 1P 豆腐アバター -->
+      <div class="fighter-area">
+        <div id="p1-tofu" class="tofu" data-skin="white" data-eyes="normal" data-acc="band">
+          <div class="acc"></div>
+          <div class="eyes"></div>
+          <div class="mouth"></div>
+        </div>
+        <div class="charge-bar-bg"><div id="p1-charge" class="charge-bar"></div></div>
+        <div id="p1-action-box" class="action-card">?</div>
+      </div>
+
+      <!-- 中央リズム＆判定リング -->
+      <div id="rhythm-center">
+        <div id="target-ring"></div>
+        <div id="pulse-ring"></div>
+        <div id="center-prompt">WAIT</div>
+      </div>
+
+      <!-- 2P 豆腐アバター -->
+      <div class="fighter-area">
+        <div id="p2-tofu" class="tofu" data-skin="chili" data-eyes="angry" data-acc="crown">
+          <div class="acc"></div>
+          <div class="eyes"></div>
+          <div class="mouth"></div>
+        </div>
+        <div class="charge-bar-bg"><div id="p2-charge" class="charge-bar"></div></div>
+        <div id="p2-action-box" class="action-card">?</div>
+      </div>
+    </div>
+
+    <!-- スマホ・タッチ操作用 十字キーパネル -->
+    <div id="touch-controls">
+      <div class="dpad-group">
+        <div class="dpad-label">1P タッチ操作 (長押しチャージ可)</div>
+        <div class="dpad">
+          <button class="dpad-btn up" data-player="1" data-dir="UP">↑</button>
+          <button class="dpad-btn left" data-player="1" data-dir="LEFT">←</button>
+          <div class="dpad-center"></div>
+          <button class="dpad-btn right" data-player="1" data-dir="RIGHT">→</button>
+          <button class="dpad-btn down" data-player="1" data-dir="DOWN">↓</button>
+        </div>
+      </div>
+
+      <div class="dpad-group" id="p2-dpad-group">
+        <div class="dpad-label">2P タッチ操作 (ローカル2人用)</div>
+        <div class="dpad">
+          <button class="dpad-btn up" data-player="2" data-dir="UP">↑</button>
+          <button class="dpad-btn left" data-player="2" data-dir="LEFT">←</button>
+          <div class="dpad-center"></div>
+          <button class="dpad-btn right" data-player="2" data-dir="RIGHT">→</button>
+          <button class="dpad-btn down" data-player="2" data-dir="DOWN">↓</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- アバター＆ユーザーネームカスタムパネル -->
+    <div id="avatar-customizer">
+      <div class="custom-col">
+        <strong>1P:</strong>
+        <input type="text" id="p1-name-input" class="name-input" placeholder="1Pの名前" maxlength="10" value="1P豆腐">
+        <select class="avatar-opt" data-player="1" data-part="skin">
+          <option value="white">絹ごし(白)</option>
+          <option value="fried">厚揚げ(茶)</option>
+          <option value="matcha">抹茶豆腐(緑)</option>
+          <option value="sesame">黒ゴマ(黒)</option>
+          <option value="chili">唐辛子(赤)</option>
+        </select>
+        <select class="avatar-opt" data-player="1" data-part="eyes">
+          <option value="normal">気合の目</option>
+          <option value="angry">つり目</option>
+          <option value="chill">ジト目</option>
+          <option value="star">キラ目</option>
+        </select>
+        <select class="avatar-opt" data-player="1" data-part="acc">
+          <option value="band">必勝ハチマキ</option>
+          <option value="crown">王冠</option>
+          <option value="glasses">黒縁メガネ</option>
+          <option value="none">なし</option>
+        </select>
+      </div>
+
+      <div class="custom-col">
+        <strong>2P:</strong>
+        <input type="text" id="p2-name-input" class="name-input" placeholder="2Pの名前" maxlength="10" value="2P豆腐">
+        <select class="avatar-opt" data-player="2" data-part="skin">
+          <option value="chili">唐辛子(赤)</option>
+          <option value="white">絹ごし(白)</option>
+          <option value="fried">厚揚げ(茶)</option>
+          <option value="matcha">抹茶豆腐(緑)</option>
+          <option value="sesame">黒ゴマ(黒)</option>
+        </select>
+        <select class="avatar-opt" data-player="2" data-part="eyes">
+          <option value="angry">つり目</option>
+          <option value="normal">気合の目</option>
+          <option value="chill">ジト目</option>
+          <option value="star">キラ目</option>
+        </select>
+        <select class="avatar-opt" data-player="2" data-part="acc">
+          <option value="crown">王冠</option>
+          <option value="band">必勝ハチマキ</option>
+          <option value="glasses">黒縁メガネ</option>
+          <option value="none">なし</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="rules-footer">
+      【高速後出しルール】短押し＝通常 ／ 半溜め(50%)＝+威力UP ／ 全溜め(100%)＝★ガード貫通必殺技！
+      <strong>逆キー＝カウンター！ ／ 同キー＝防御！ ／ 未入力＝パス（攻守交代）</strong>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

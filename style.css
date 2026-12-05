@@ -1,0 +1,513 @@
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+body {
+  margin: 0;
+  background: #12121f;
+  color: #fff;
+  font-family: 'Segoe UI', 'Hiragino Kaku Gothic ProN', sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+}
+
+#game-container {
+  width: 900px;
+  background: #1c1e33;
+  border: 3px solid #3a3f6b;
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6);
+}
+
+/* 上部バー */
+#top-bar, #stage-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  background: #141626;
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+
+input, select, button {
+  background: #282c4a;
+  color: #fff;
+  border: 1px solid #4e5694;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+button {
+  cursor: pointer;
+  font-weight: bold;
+  transition: 0.15s;
+}
+
+button:hover:not(:disabled) {
+  background: #3d4473;
+}
+
+button:disabled, input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.primary-btn {
+  background: #e94560;
+  border-color: #ff6b81;
+  font-size: 14px;
+  padding: 8px 16px;
+}
+
+.primary-btn:hover {
+  background: #ff2e51;
+}
+
+.stage-btn.active {
+  background: #fca311;
+  color: #12121f;
+  border-color: #fca311;
+}
+
+.hidden {
+  display: none !important;
+}
+
+#custom-stage-panel {
+  width: 100%;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #3a3f6b;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+#conn-status {
+  font-size: 12px;
+  color: #4cc9f0;
+  margin-left: 6px;
+}
+
+/* HUD & HP */
+#hud {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.hp-box {
+  width: 36%;
+}
+
+.player-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  font-weight: bold;
+}
+
+.role-badge {
+  background: #3a3f6b;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.role-badge.attacker {
+  background: #e94560;
+  color: #fff;
+}
+
+.role-badge.defender {
+  background: #4cc9f0;
+  color: #12121f;
+}
+
+.hp-bar-bg {
+  width: 100%;
+  height: 18px;
+  background: #0d0e1a;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid #3a3f6b;
+}
+
+.hp-bar {
+  width: 100%;
+  height: 100%;
+  transition: width 0.2s ease;
+}
+
+#p1-hp { background: linear-gradient(90deg, #3a86ff, #4cc9f0); }
+#p2-hp { background: linear-gradient(90deg, #f72585, #ff758f); }
+
+#turn-info {
+  text-align: center;
+}
+
+#phase-text {
+  font-size: 20px;
+  font-weight: bold;
+  color: #fca311;
+}
+
+#sub-text {
+  font-size: 12px;
+  color: #b8c1ec;
+}
+
+/* バトルアリーナ */
+#arena {
+  position: relative;
+  height: 270px;
+  background: radial-gradient(circle, #25294a 0%, #141626 100%);
+  border: 2px solid #3a3f6b;
+  border-radius: 10px;
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  overflow: hidden;
+}
+
+.fighter-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 2;
+}
+
+.action-card {
+  width: 56px;
+  height: 56px;
+  background: #0d0e1a;
+  border: 2px solid #4e5694;
+  border-radius: 8px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 24px;
+  font-weight: bold;
+  color: #fca311;
+}
+
+/* 豆腐アバター造形 */
+.tofu {
+  width: 100px;
+  height: 92px;
+  border-radius: 10px;
+  position: relative;
+  box-shadow: 0 10px 0 rgba(0, 0, 0, 0.35), inset 0 -6px 0 rgba(0, 0, 0, 0.12);
+  transition: transform 0.1s ease;
+}
+
+.tofu[data-skin="white"]  { background: #f8f9fa; border: 3px solid #dee2e6; }
+.tofu[data-skin="fried"]  { background: #d4a373; border: 3px solid #a98467; }
+.tofu[data-skin="matcha"] { background: #90be6d; border: 3px solid #6a994e; }
+.tofu[data-skin="sesame"] { background: #495057; border: 3px solid #212529; }
+.tofu[data-skin="chili"]  { background: #f94144; border: 3px solid #d00000; }
+
+/* 豆腐の目 */
+.eyes {
+  position: absolute;
+  top: 34px;
+  left: 20px;
+  width: 54px;
+  height: 16px;
+}
+
+.eyes::before, .eyes::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #1a1a1a;
+  border-radius: 50%;
+}
+
+.eyes::before { left: 4px; }
+.eyes::after  { right: 4px; }
+
+.tofu[data-eyes="angry"] .eyes::before {
+  border-radius: 2px;
+  transform: rotate(22deg);
+  height: 8px;
+}
+.tofu[data-eyes="angry"] .eyes::after {
+  border-radius: 2px;
+  transform: rotate(-22deg);
+  height: 8px;
+}
+
+.tofu[data-eyes="chill"] .eyes::before,
+.tofu[data-eyes="chill"] .eyes::after {
+  height: 4px;
+  border-radius: 0;
+  top: 4px;
+}
+
+.tofu[data-eyes="star"] .eyes::before,
+.tofu[data-eyes="star"] .eyes::after {
+  background: #fca311;
+  box-shadow: 0 0 6px #fca311;
+}
+
+/* 豆腐の口 */
+.mouth {
+  position: absolute;
+  top: 56px;
+  left: 40px;
+  width: 14px;
+  height: 8px;
+  border-bottom: 3px solid #1a1a1a;
+  border-radius: 0 0 8px 8px;
+}
+
+/* 豆腐アクセサリー */
+.acc {
+  position: absolute;
+  width: 100%;
+  left: 0;
+}
+
+.tofu[data-acc="band"] .acc {
+  top: 12px;
+  height: 12px;
+  background: #e94560;
+  border-top: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+}
+
+.tofu[data-acc="crown"] .acc {
+  top: -22px;
+  left: 24px;
+  width: 46px;
+  height: 20px;
+  background: #fca311;
+  clip-path: polygon(0% 100%, 0% 20%, 25% 60%, 50% 0%, 75% 60%, 100% 20%, 100% 100%);
+}
+
+.tofu[data-acc="glasses"] .acc {
+  top: 30px;
+  left: 14px;
+  width: 66px;
+  height: 20px;
+  border: 3px solid #111;
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+}
+
+/* アクション演出 */
+.dash-right { transform: translateX(85px) scale(1.12); }
+.dash-left  { transform: translateX(-85px) scale(1.12); }
+.guard-pose { transform: scale(0.88); box-shadow: 0 0 25px #4cc9f0; }
+.hit-shake  { animation: shake 0.22s; filter: brightness(1.8) sepia(1) hue-rotate(-50deg); }
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-18px); }
+  75% { transform: translateX(18px); }
+}
+
+/* チャージ必殺ゲージ＆オーラ演出 */
+.charge-bar-bg {
+  width: 96px;
+  height: 8px;
+  background: #0d0e1a;
+  border: 1px solid #4e5694;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.charge-bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #fca311, #ffbe0b, #ffffff);
+  transition: width 0.05s linear;
+}
+
+.charging-aura {
+  box-shadow: 0 0 20px #fca311, 0 0 35px #ffbe0b !important;
+  transform: scale(0.94);
+}
+
+.max-charged {
+  box-shadow: 0 0 28px #ff0055, 0 0 50px #fca311 !important;
+  animation: pulseAura 0.25s infinite alternate;
+}
+
+@keyframes pulseAura {
+  from { transform: scale(1.02); }
+  to   { transform: scale(1.1); }
+}
+
+.special-card {
+  border-color: #fca311 !important;
+  background: #3d1e00 !important;
+  color: #ffbe0b !important;
+  box-shadow: 0 0 15px #fca311;
+}
+
+/* リズム判定リング */
+#rhythm-center {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+#target-ring {
+  position: absolute;
+  width: 82px;
+  height: 82px;
+  border: 4px solid #fca311;
+  border-radius: 50%;
+}
+
+#pulse-ring {
+  position: absolute;
+  width: 160px;
+  height: 160px;
+  border: 3px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+}
+
+#center-prompt {
+  font-size: 15px;
+  font-weight: bold;
+  text-align: center;
+  z-index: 3;
+  text-shadow: 0 2px 5px #000;
+}
+
+/* タッチ操作用 十字キーデザイン */
+#touch-controls {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  margin-top: 12px;
+  padding: 10px;
+  background: #141626;
+  border-radius: 10px;
+  gap: 12px;
+}
+
+.dpad-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.dpad-label {
+  font-size: 11px;
+  color: #b8c1ec;
+  margin-bottom: 6px;
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 52px);
+  grid-template-rows: repeat(3, 52px);
+  gap: 4px;
+}
+
+.dpad-btn {
+  width: 52px;
+  height: 52px;
+  font-size: 22px;
+  background: #282c4a;
+  border: 2px solid #5c67b3;
+  border-radius: 10px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  touch-action: none;
+  padding: 0;
+}
+
+.dpad-btn:active, .dpad-btn.pressed {
+  background: #fca311;
+  color: #12121f;
+  transform: scale(0.94);
+}
+
+.dpad-btn.up    { grid-column: 2; grid-row: 1; }
+.dpad-btn.left  { grid-column: 1; grid-row: 2; }
+.dpad-center    { grid-column: 2; grid-row: 2; background: #1c1e33; border-radius: 8px; }
+.dpad-btn.right { grid-column: 3; grid-row: 2; }
+.dpad-btn.down  { grid-column: 2; grid-row: 3; }
+
+/* アバター＆ネームカスタム欄 */
+#avatar-customizer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: #141626;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.custom-col {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.name-input {
+  width: 95px;
+  font-weight: bold;
+  color: #fca311;
+}
+
+#rules-footer {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 12px;
+  color: #a7b0d6;
+}
+
+/* スマホ画面向けレスポンシブ調整 */
+@media (max-width: 920px) {
+  body {
+    align-items: flex-start;
+    padding: 8px;
+  }
+  #game-container {
+    width: 100%;
+    padding: 12px;
+  }
+  #arena {
+    height: 220px;
+  }
+  .tofu {
+    width: 76px;
+    height: 70px;
+  }
+  .eyes {
+    left: 12px;
+    top: 24px;
+  }
+  .mouth {
+    left: 30px;
+    top: 42px;
+  }
+  #avatar-customizer {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
