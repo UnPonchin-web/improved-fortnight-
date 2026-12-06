@@ -14,8 +14,8 @@
         <label>対戦モード:</label>
         <select id="play-mode">
           <option value="local">ローカル2P (練習/1台対戦)</option>
-          <option value="online">合言葉ルーム対戦</option>
-          <option value="random">ランダムマッチ (自動対戦)</option>
+          <option value="online">合言葉ルーム対戦 (勝利数カウント)</option>
+          <option value="random">ランダムマッチ (レート戦)</option>
         </select>
         <input type="text" id="room-pass" placeholder="合言葉を入力 (例: tofu123)" maxlength="12" disabled>
         <button id="connect-btn" disabled>接続 / 検索</button>
@@ -55,6 +55,7 @@
       </div>
 
       <div id="turn-info">
+        <div id="room-score-board" class="hidden" style="font-size: 13px; font-weight: bold; color: #4cc9f0; margin-bottom: 2px;">★ 0勝 - 0勝 ★</div>
         <div id="phase-text">READY</div>
         <div id="sub-text">STARTを押して対戦開始</div>
       </div>
