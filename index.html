@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>豆腐リズム格闘 - 2P対戦</title>
+  <title>豆腐リズム格闘 - CPU連勝チャレンジ＆2P対戦</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,16 +12,17 @@
       <div class="room-box">
         <label>対戦モード:</label>
         <select id="play-mode">
-          <option value="local">ローカル2P (練習/1台対戦)</option>
-          <option value="online">合言葉ルーム対戦 (勝利数カウント)</option>
-          <option value="random">ランダムマッチ (レート戦)</option>
+          <option value="cpu">1P vs CPU (連勝チャレンジ)</option>
+          <option value="local">ローカル2P (1台で2人対戦)</option>
         </select>
-        <input type="text" id="room-pass" placeholder="合言葉 (半角英数字推奨)" maxlength="12" disabled>
-        <button id="connect-btn" disabled>接続 / 検索</button>
-        <span id="conn-status">ローカル待機中</span>
+        <select id="cpu-level">
+          <option value="normal">CPU強さ: ふつう (連勝モード)</option>
+          <option value="easy">CPU強さ: よわい (練習用)</option>
+          <option value="hard">CPU強さ: つよい (達人)</option>
+        </select>
       </div>
       <div class="my-rate-box">
-        <span id="my-rate-badge">マイレート: R1500</span>
+        <span id="streak-badge" style="font-weight:bold; color:#ffbe0b; margin-right:8px;">?? 0連勝 (最高: 0連勝)</span>
         <button id="start-btn" class="primary-btn">BATTLE START!</button>
       </div>
     </div>
@@ -50,7 +51,6 @@
       </div>
 
       <div id="turn-info">
-        <div id="room-score-board" class="hidden" style="font-size: 13px; font-weight: bold; color: #4cc9f0; margin-bottom: 2px;">★ 0勝 - 0勝 ★</div>
         <div id="phase-text">READY</div>
         <div id="sub-text">STARTを押して対戦開始</div>
       </div>
@@ -58,7 +58,7 @@
       <div class="hp-box">
         <div class="player-header">
           <span id="p2-role" class="role-badge">後出し</span>
-          <span id="p2-name-display" class="p-tag">2P豆腐[C]</span>
+          <span id="p2-name-display" class="p-tag">CPU豆腐[C]</span>
         </div>
         <div class="hp-bar-bg"><div id="p2-hp" class="hp-bar"></div></div>
       </div>
@@ -92,7 +92,7 @@
 
     <div id="touch-controls">
       <div class="dpad-group">
-        <div class="dpad-label">1P タッチ操作 (長押しチャージ可)</div>
+        <div class="dpad-label">1P タッチ操作 (WASD / 矢印キーでも操作可)</div>
         <div class="dpad">
           <button class="dpad-btn up" data-player="1" data-dir="UP">↑</button>
           <button class="dpad-btn left" data-player="1" data-dir="LEFT">←</button>
@@ -102,7 +102,7 @@
         </div>
       </div>
 
-      <div class="dpad-group" id="p2-dpad-group">
+      <div class="dpad-group" id="p2-dpad-group" style="display:none;">
         <div class="dpad-label">2P タッチ操作 (ローカル2人用)</div>
         <div class="dpad">
           <button class="dpad-btn up" data-player="2" data-dir="UP">↑</button>
@@ -148,8 +148,8 @@
 
       <div class="custom-box">
         <div class="custom-col">
-          <strong>2P:</strong>
-          <input type="text" id="p2-name-input" class="name-input" placeholder="2Pの名前" maxlength="10" value="2P豆腐">
+          <strong>2P / CPU:</strong>
+          <input type="text" id="p2-name-input" class="name-input" placeholder="2Pの名前" maxlength="10" value="CPU豆腐">
           <select id="p2-control-mode">
             <option value="classic">クラシック(標準)</option>
             <option value="modern">モダン(リズム緩和)</option>
