@@ -1,26 +1,40 @@
 * {
   box-sizing: border-box;
   user-select: none;
+  -webkit-user-select: none;
 }
 
-body {
+html, body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
   margin: 0;
+  padding: 0;
   background: #12121f;
   color: #fff;
   font-family: 'Segoe UI', 'Hiragino Kaku Gothic ProN', sans-serif;
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 100vh;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 #game-container {
   width: 900px;
+  max-height: 98dvh;
   background: #1c1e33;
   border: 3px solid #3a3f6b;
   border-radius: 14px;
-  padding: 18px;
+  padding: 16px;
   box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6);
+  overflow: hidden !important;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 /* 上部バー */
@@ -30,9 +44,9 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   background: #141626;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border-radius: 8px;
 }
 
@@ -43,12 +57,13 @@ input, select, button {
   padding: 6px 10px;
   border-radius: 6px;
   font-size: 13px;
+  touch-action: manipulation;
 }
 
 button {
   cursor: pointer;
   font-weight: bold;
-  transition: 0.15s;
+  transition: background-color 0.12s;
 }
 
 button:hover:not(:disabled) {
@@ -83,8 +98,8 @@ button:disabled, input:disabled {
 
 #custom-stage-panel {
   width: 100%;
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px dashed #3a3f6b;
   display: flex;
   gap: 10px;
@@ -102,7 +117,7 @@ button:disabled, input:disabled {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .hp-box {
@@ -113,7 +128,7 @@ button:disabled, input:disabled {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   font-weight: bold;
 }
 
@@ -136,9 +151,9 @@ button:disabled, input:disabled {
 
 .hp-bar-bg {
   width: 100%;
-  height: 18px;
+  height: 16px;
   background: #0d0e1a;
-  border-radius: 9px;
+  border-radius: 8px;
   overflow: hidden;
   border: 1px solid #3a3f6b;
 }
@@ -157,7 +172,7 @@ button:disabled, input:disabled {
 }
 
 #phase-text {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: bold;
   color: #fca311;
 }
@@ -170,7 +185,7 @@ button:disabled, input:disabled {
 /* バトルアリーナ */
 #arena {
   position: relative;
-  height: 270px;
+  height: 240px;
   background: radial-gradient(circle, #25294a 0%, #141626 100%);
   border: 2px solid #3a3f6b;
   border-radius: 10px;
@@ -184,28 +199,27 @@ button:disabled, input:disabled {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   z-index: 2;
 }
 
 .action-card {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   background: #0d0e1a;
   border: 2px solid #4e5694;
   border-radius: 8px;
   display: flex;
   justify-content: center;
   align-items: center;
-  font-size: 24px;
+  font-size: 22px;
   font-weight: bold;
   color: #fca311;
 }
-
 /* 豆腐アバター造形 */
 .tofu {
-  width: 100px;
-  height: 92px;
+  width: 96px;
+  height: 88px;
   border-radius: 10px;
   position: relative;
   box-shadow: 0 10px 0 rgba(0, 0, 0, 0.35), inset 0 -6px 0 rgba(0, 0, 0, 0.12);
@@ -221,8 +235,8 @@ button:disabled, input:disabled {
 /* 豆腐の目 */
 .eyes {
   position: absolute;
-  top: 34px;
-  left: 20px;
+  top: 32px;
+  left: 18px;
   width: 54px;
   height: 16px;
 }
@@ -266,8 +280,8 @@ button:disabled, input:disabled {
 /* 豆腐の口 */
 .mouth {
   position: absolute;
-  top: 56px;
-  left: 40px;
+  top: 54px;
+  left: 38px;
   width: 14px;
   height: 8px;
   border-bottom: 3px solid #1a1a1a;
@@ -290,8 +304,8 @@ button:disabled, input:disabled {
 }
 
 .tofu[data-acc="crown"] .acc {
-  top: -22px;
-  left: 24px;
+  top: -20px;
+  left: 22px;
   width: 46px;
   height: 20px;
   background: #fca311;
@@ -299,8 +313,8 @@ button:disabled, input:disabled {
 }
 
 .tofu[data-acc="glasses"] .acc {
-  top: 30px;
-  left: 14px;
+  top: 28px;
+  left: 12px;
   width: 66px;
   height: 20px;
   border: 3px solid #111;
@@ -322,7 +336,7 @@ button:disabled, input:disabled {
 
 /* チャージ必殺ゲージ＆オーラ演出 */
 .charge-bar-bg {
-  width: 96px;
+  width: 92px;
   height: 8px;
   background: #0d0e1a;
   border: 1px solid #4e5694;
@@ -339,17 +353,10 @@ button:disabled, input:disabled {
 
 .charging-aura {
   box-shadow: 0 0 20px #fca311, 0 0 35px #ffbe0b !important;
-  transform: scale(0.94);
 }
 
 .max-charged {
   box-shadow: 0 0 28px #ff0055, 0 0 50px #fca311 !important;
-  animation: pulseAura 0.25s infinite alternate;
-}
-
-@keyframes pulseAura {
-  from { transform: scale(1.02); }
-  to   { transform: scale(1.1); }
 }
 
 .special-card {
@@ -362,8 +369,8 @@ button:disabled, input:disabled {
 /* リズム判定リング */
 #rhythm-center {
   position: relative;
-  width: 160px;
-  height: 160px;
+  width: 150px;
+  height: 150px;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -371,35 +378,35 @@ button:disabled, input:disabled {
 
 #target-ring {
   position: absolute;
-  width: 82px;
-  height: 82px;
+  width: 78px;
+  height: 78px;
   border: 4px solid #fca311;
   border-radius: 50%;
 }
 
 #pulse-ring {
   position: absolute;
-  width: 160px;
-  height: 160px;
+  width: 150px;
+  height: 150px;
   border: 3px solid rgba(255, 255, 255, 0.75);
   border-radius: 50%;
 }
 
 #center-prompt {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: bold;
   text-align: center;
   z-index: 3;
   text-shadow: 0 2px 5px #000;
 }
 
-/* タッチ操作用 十字キーデザイン */
+/* タッチ操作用 十字キーデザイン（縦揺れ完全防止） */
 #touch-controls {
   display: flex;
   justify-content: space-around;
   align-items: center;
-  margin-top: 12px;
-  padding: 10px;
+  margin-top: 8px;
+  padding: 8px;
   background: #141626;
   border-radius: 10px;
   gap: 12px;
@@ -414,34 +421,36 @@ button:disabled, input:disabled {
 .dpad-label {
   font-size: 11px;
   color: #b8c1ec;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .dpad {
   display: grid;
-  grid-template-columns: repeat(3, 52px);
-  grid-template-rows: repeat(3, 52px);
+  grid-template-columns: repeat(3, 50px);
+  grid-template-rows: repeat(3, 50px);
   gap: 4px;
 }
 
 .dpad-btn {
-  width: 52px;
-  height: 52px;
-  font-size: 22px;
+  width: 50px;
+  height: 50px;
+  font-size: 20px;
   background: #282c4a;
   border: 2px solid #5c67b3;
   border-radius: 10px;
   display: flex;
   justify-content: center;
   align-items: center;
-  touch-action: none;
   padding: 0;
+  transform: none !important;
+  touch-action: none !important;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .dpad-btn:active, .dpad-btn.pressed {
   background: #fca311;
   color: #12121f;
-  transform: scale(0.94);
+  transform: none !important;
 }
 
 .dpad-btn.up    { grid-column: 2; grid-row: 1; }
@@ -454,8 +463,8 @@ button:disabled, input:disabled {
 #avatar-customizer {
   display: flex;
   justify-content: space-between;
-  margin-top: 12px;
-  padding: 10px 14px;
+  margin-top: 8px;
+  padding: 8px 12px;
   background: #141626;
   border-radius: 8px;
   font-size: 13px;
@@ -469,30 +478,33 @@ button:disabled, input:disabled {
 }
 
 .name-input {
-  width: 95px;
+  width: 90px;
   font-weight: bold;
   color: #fca311;
 }
 
 #rules-footer {
-  margin-top: 10px;
+  margin-top: 6px;
   text-align: center;
-  font-size: 12px;
+  font-size: 11px;
   color: #a7b0d6;
 }
 
-/* スマホ画面向けレスポンシブ調整 */
-@media (max-width: 920px) {
-  body {
-    align-items: flex-start;
-    padding: 8px;
-  }
+/* iPad・スマホ画面向け1画面収まり最適化 */
+@media (max-width: 1024px) {
   #game-container {
-    width: 100%;
-    padding: 12px;
+    width: 96vw;
+    padding: 10px;
+  }
+  #top-bar, #stage-bar {
+    padding: 6px 10px;
+    margin-bottom: 6px;
+  }
+  #hud {
+    margin-bottom: 6px;
   }
   #arena {
-    height: 220px;
+    height: 185px;
   }
   .tofu {
     width: 76px;
@@ -506,30 +518,16 @@ button:disabled, input:disabled {
     left: 30px;
     top: 42px;
   }
+  .dpad {
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(3, 44px);
+  }
+  .dpad-btn {
+    width: 44px;
+    height: 44px;
+  }
   #avatar-customizer {
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
-}
-/* iPad・スマホでのタップ時の画面揺れ・バウンス完全防止 */
-html, body {
-  position: fixed;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  overscroll-behavior: none;
-  touch-action: manipulation;
-  -webkit-touch-callout: none;
-}
-
-#game-container {
-  max-height: 98vh;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.dpad-btn {
-  touch-action: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
 }
