@@ -503,3 +503,52 @@ document.querySelectorAll('.dpad-btn').forEach(btn => {
 });
 
 if (playModeSelect?.value === 'cpu') setupCpuRival();
+// ===== 2台の外部接続コントローラー対応 (Gamepad API) =====
+const padPrevDir = { 1: null, 2: null };
+
+function getGamepadDir(gp) {
+  if (!gp) return null;
+  const b = gp.buttons;
+  const axX = gp.axes[0] || 0;
+  const axY = gp.axes[1] || 0;
+  // 十字キー (12:上, 13:下, 14:左, 15:右) / ABXY (3:上, 0:下, 2:左, 1:右) / 左スティック
+  if (b[12]?.pressed || b[3]?.pressed || axY < -0.5) return 'UP';
+  if (b[13]?.pressed || b[0]?.pressed || axY > 0.5) return 'DOWN';
+  if (b[14]?.pressed || b[2]?.pressed || axX < -0.5) return 'LEFT';
+  if (b[15]?.pressed || b[1]?.pressed || axX > 0.5) return 'RIGHT';
+  return null;
+}
+
+function pollGamepads() {
+  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+  if (isPlaying && pads.length > 0) {
+    const isCpu = playModeSelect?.value === 'cpu';
+    if (isCpu) {
+      // CPUモード時は1台目・2台目どちらのコントローラーでも1Pを操作可能
+      const dir = getGamepadDir(pads[0]) || getGamepadDir(pads[1]);
+      if (dir !== padPrevDir[1]) {
+        if (padPrevDir[1]) handleReleaseInput(1, padPrevDir[1]);
+        if (dir) handlePressInput(1, dir);
+        padPrevDir[1] = dir;
+      }
+    } else {
+      // ローカル2Pモード時は 1台目=1P, 2台目=2P に割り当て
+      [1, 2].forEach((pNum) => {
+        const gp = pads[pNum - 1];
+        const dir = getGamepadDir(gp);
+        if (dir !== padPrevDir[pNum]) {
+          if (padPrevDir[pNum]) handleReleaseInput(pNum, padPrevDir[pNum]);
+          if (dir) handlePressInput(pNum, dir);
+          padPrevDir[pNum] = dir;
+        }
+      });
+    }
+  }
+  requestAnimationFrame(pollGamepads);
+}
+requestAnimationFrame(pollGamepads);
+
+window.addEventListener('gamepadconnected', () => {
+  const count = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean).length : 1;
+  if (subText) subText.textContent = `?? コントローラー接続検出 (${count}台接続中)！十字キー/スティック/ボタンで操作可能`;
+});
