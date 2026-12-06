@@ -8,7 +8,6 @@
 </head>
 <body>
   <div id="game-container">
-    <!-- オンライン対戦・モード設定バー -->
     <div id="top-bar">
       <div class="room-box">
         <label>対戦モード:</label>
@@ -17,7 +16,7 @@
           <option value="online">合言葉ルーム対戦 (勝利数カウント)</option>
           <option value="random">ランダムマッチ (レート戦)</option>
         </select>
-        <input type="text" id="room-pass" placeholder="合言葉を入力 (例: tofu123)" maxlength="12" disabled>
+        <input type="text" id="room-pass" placeholder="合言葉 (半角英数字推奨)" maxlength="12" disabled>
         <button id="connect-btn" disabled>接続 / 検索</button>
         <span id="conn-status">ローカル待機中</span>
       </div>
@@ -27,7 +26,6 @@
       </div>
     </div>
 
-    <!-- ステージ選択＆カスタムリズム設定 -->
     <div id="stage-bar">
       <div class="stage-presets">
         <button class="stage-btn active" data-bpm="125" data-pattern="1,1,1,1">STAGE 1: 標準 (4拍)</button>
@@ -37,14 +35,11 @@
       </div>
       <div id="custom-stage-panel" class="hidden">
         <label>BPM: <input type="number" id="custom-bpm" value="130" min="60" max="240"></label>
-        <label>リズム倍率(1=通常, 0.5=倍速, 0=休符): 
-          <input type="text" id="custom-pattern" value="1,1,0.5,0.5,0">
-        </label>
+        <label>リズム倍率: <input type="text" id="custom-pattern" value="1,1,0.5,0.5,0"></label>
         <button id="apply-custom-stage">適用</button>
       </div>
     </div>
 
-    <!-- HP & ターン表示 -->
     <div id="hud">
       <div class="hp-box">
         <div class="player-header">
@@ -69,42 +64,32 @@
       </div>
     </div>
 
-    <!-- バトルステージ -->
     <div id="arena">
-      <!-- 1P 豆腐アバター -->
       <div class="fighter-area">
         <div id="p1-tofu" class="tofu" data-skin="white" data-eyes="normal" data-acc="band">
-          <div class="acc"></div>
-          <div class="eyes"></div>
-          <div class="mouth"></div>
+          <div class="acc"></div><div class="eyes"></div><div class="mouth"></div>
         </div>
         <div class="charge-bar-bg"><div id="p1-charge" class="charge-bar"></div></div>
         <div id="p1-action-box" class="action-card">?</div>
       </div>
 
-      <!-- 中央リズム＆判定リング -->
       <div id="rhythm-center">
         <div id="target-ring"></div>
         <div id="pulse-ring"></div>
         <div id="center-prompt">WAIT</div>
       </div>
 
-      <!-- 衝撃エフェクト表示用 -->
       <div id="impact-fx" class="impact-fx"></div>
 
-      <!-- 2P 豆腐アバター -->
       <div class="fighter-area">
         <div id="p2-tofu" class="tofu" data-skin="chili" data-eyes="angry" data-acc="crown">
-          <div class="acc"></div>
-          <div class="eyes"></div>
-          <div class="mouth"></div>
+          <div class="acc"></div><div class="eyes"></div><div class="mouth"></div>
         </div>
         <div class="charge-bar-bg"><div id="p2-charge" class="charge-bar"></div></div>
         <div id="p2-action-box" class="action-card">?</div>
       </div>
     </div>
 
-    <!-- スマホ・タッチ操作用 十字キーパネル -->
     <div id="touch-controls">
       <div class="dpad-group">
         <div class="dpad-label">1P タッチ操作 (長押しチャージ可)</div>
@@ -129,13 +114,12 @@
       </div>
     </div>
 
-    <!-- アバター＆ユーザーネーム＆操作タイプカスタムパネル -->
     <div id="avatar-customizer">
       <div class="custom-box">
         <div class="custom-col">
           <strong>1P:</strong>
           <input type="text" id="p1-name-input" class="name-input" placeholder="1Pの名前" maxlength="10" value="1P豆腐">
-          <select id="p1-control-mode" title="操作タイプ選択">
+          <select id="p1-control-mode">
             <option value="classic">クラシック(標準)</option>
             <option value="modern">モダン(リズム緩和)</option>
           </select>
@@ -166,7 +150,7 @@
         <div class="custom-col">
           <strong>2P:</strong>
           <input type="text" id="p2-name-input" class="name-input" placeholder="2Pの名前" maxlength="10" value="2P豆腐">
-          <select id="p2-control-mode" title="操作タイプ選択">
+          <select id="p2-control-mode">
             <option value="classic">クラシック(標準)</option>
             <option value="modern">モダン(リズム緩和)</option>
           </select>
@@ -199,8 +183,6 @@
       <strong>相手ターンでもキー連打で♪コンボ維持可能！ ／ 逆キー＝反撃 ／ 同キー＝防御</strong>
     </div>
   </div>
-
-  <script src="https://unpkg.com"></script>
   <script src="script.js"></script>
 </body>
 </html>
