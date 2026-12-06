@@ -511,3 +511,25 @@ button:disabled, input:disabled {
     gap: 8px;
   }
 }
+/* iPad・スマホでのタップ時の画面揺れ・バウンス完全防止 */
+html, body {
+  position: fixed;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+#game-container {
+  max-height: 98vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dpad-btn {
+  touch-action: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
