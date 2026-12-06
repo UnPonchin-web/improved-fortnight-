@@ -38,7 +38,6 @@ const p2SkillDesc = document.getElementById('p2-skill-desc');
 const p1ControlSelect = document.getElementById('p1-control-mode');
 const p2ControlSelect = document.getElementById('p2-control-mode');
 
-// ユーザーネーム＆マイレート（ランダムマッチ専用）＆ルーム勝利数
 let p1Name = localStorage.getItem('tofu_p1_name') || '1P豆腐';
 let p2Name = localStorage.getItem('tofu_p2_name') || '2P豆腐';
 let myRating = Number(localStorage.getItem('tofu_my_rate')) || 1500;
@@ -86,19 +85,6 @@ let p2Rhythm = { lastTime: 0, prevInterval: 0, combo: 0, active: false };
 let peer = null;
 let conn = null;
 let myOnlineRole = 1;
-
-// 異なるWi-Fi・スマホ回線同士でも確実に接続するためのSTUNサーバー設定
-const PEER_CONFIG = {
-  debug: 1,
-  config: {
-    iceServers: [
-      { urls: 'stun:https://google.com' },
-      { urls: 'stun:https://google.com' },
-      { urls: 'stun:https://google.com' },
-      { urls: 'stun:https://cloudflare.com' }
-    ]
-  }
-};
 
 const P1_KEYS = { KeyW: 'UP', KeyS: 'DOWN', KeyA: 'LEFT', KeyD: 'RIGHT' };
 const P2_KEYS = { ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT' };
@@ -174,7 +160,6 @@ function getRankTitle(rate) {
   return '【崩れ豆腐】';
 }
 
-// ランダムマッチ時のみレート表記、ルームマッチ時は勝利数表記
 function updateRatingDisplay() {
   if (myRateBadge) {
     myRateBadge.textContent = `マイレート: ${getRankTitle(myRating)} R${myRating}`;
@@ -301,8 +286,6 @@ applyCustomStageBtn.addEventListener('click', () => {
     if (isPlaying) startBattle();
   }
 });
-
-// 対戦モード切り替え（ローカル / 合言葉ルーム / ランダムマッチ）
 playModeSelect.addEventListener('change', () => {
   const mode = playModeSelect.value;
   if (peer) { peer.destroy(); peer = null; conn = null; }
@@ -330,13 +313,6 @@ playModeSelect.addEventListener('change', () => {
   if (p2Group) p2Group.style.display = (mode !== 'local') ? 'none' : 'flex';
 });
 
-function encodeSafeRoomId(rawPass) {
-  const hex = Array.from(new TextEncoder().encode(rawPass))
-    .map(b => b.toString(16).padStart(2, '0')).join('');
-  return 'tofu-rhythm-v3-' + hex;
-}
-
-// 合言葉ルーム＆ランダムマッチ接続（STUNサーバー対応＋2P自動入室）
 connectBtn.addEventListener('click', () => {
   const mode = playModeSelect.value;
   if (mode === 'local') return;
@@ -350,20 +326,19 @@ connectBtn.addEventListener('click', () => {
       connStatus.textContent = '※合言葉を入力してください';
       return;
     }
-    roomId = encodeSafeRoomId(pass);
+    roomId = 'tofu-rhythm-battle-room-' + pass;
     label = `ルーム「${pass}」`;
   } else if (mode === 'random') {
-    roomId = 'tofu-rhythm-v3-global-random-lobby';
+    roomId = 'tofu-rhythm-battle-random-lobby';
     label = 'ランダムマッチ';
   }
 
-  if (peer) { peer.destroy(); peer = null; conn = null; }
+  if (peer) peer.destroy();
   p1RoomWins = 0;
   p2RoomWins = 0;
-  connStatus.textContent = `${label} サーバー接続中...`;
+  connStatus.textContent = `${label} 接続中...`;
 
-  // まず1P（ホスト）として待機を試みる
-  peer = new Peer(roomId, PEER_CONFIG);
+  peer = new Peer(roomId);
 
   peer.on('open', () => {
     myOnlineRole = 1;
@@ -376,7 +351,7 @@ connectBtn.addEventListener('click', () => {
   peer.on('connection', (incomingConn) => {
     conn = incomingConn;
     setupPeerEvents();
-    const sendInitProfile = () => {
+    conn.on('open', () => {
       connStatus.textContent = `接続完了！(あなたは1P) BATTLE START!で開始`;
       const myName1 = p1NameInput ? p1NameInput.value.trim() || '1P豆腐' : p1Name;
       syncOnline({ type: 'PROFILE', player: 1, name: myName1, rate: myRating });
@@ -385,20 +360,17 @@ connectBtn.addEventListener('click', () => {
       syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
       syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
       updateRatingDisplay();
-    };
-    if (conn.open) sendInitProfile();
-    else conn.on('open', sendInitProfile);
+    });
   });
 
   peer.on('error', (err) => {
     if (err.type === 'unavailable-id') {
-      // すでに1Pがいるため2P（ゲスト）として接続
       peer.destroy();
-      peer = new Peer(PEER_CONFIG);
+      peer = new Peer();
       peer.on('open', () => {
         myOnlineRole = 2;
         p2MatchRate = myRating;
-        conn = peer.connect(roomId, { reliable: true });
+        conn = peer.connect(roomId);
         setupPeerEvents();
         conn.on('open', () => {
           connStatus.textContent = `入室完了！(あなたは2P) 対戦準備OK！`;
@@ -411,11 +383,8 @@ connectBtn.addEventListener('click', () => {
           updateRatingDisplay();
         });
       });
-      peer.on('error', (e2) => {
-        connStatus.textContent = `入室エラー(${e2.type}): 再試行してください`;
-      });
     } else {
-      connStatus.textContent = `通信エラー(${err.type}): もう一度押してください`;
+      connStatus.textContent = `通信エラー(${err.type}): 別の合言葉で試してください`;
     }
   });
 });
@@ -547,6 +516,7 @@ function updateRoleBadges() {
     p1RoleEl.className = 'role-badge defender';
   }
 }
+
 function prepareNextStep(nextPhase) {
   turnPhase = nextPhase;
   const mult = rhythmPattern[patternIndex % rhythmPattern.length];
@@ -910,7 +880,6 @@ function animateAttack(atkPlayer, defPlayer, impactLevel = 0) {
   triggerImpactEffect(defPlayer, impactLevel);
 }
 
-// 勝敗終了（ランダムマッチ＝レート変動 ／ ルームマッチ＝勝利数カウント）
 function finishBattle() {
   isPlaying = false;
   p1HoldingDir = null;
