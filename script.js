@@ -82,9 +82,12 @@ let p2PassPowerBuff = false;
 let p1Rhythm = { lastTime: 0, prevInterval: 0, combo: 0, active: false };
 let p2Rhythm = { lastTime: 0, prevInterval: 0, combo: 0, active: false };
 
-let peer = null;
-let conn = null;
+// ブラウザ標準 WebSocket 直接通信用
+let ws = null;
+let roomTopic = '';
+let isOnlineMatched = false;
 let myOnlineRole = 1;
+const myClientId = 'tofu_' + Math.random().toString(36).substring(2, 10);
 
 const P1_KEYS = { KeyW: 'UP', KeyS: 'DOWN', KeyA: 'LEFT', KeyD: 'RIGHT' };
 const P2_KEYS = { ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT' };
@@ -167,13 +170,12 @@ function updateRatingDisplay() {
   const m1 = p1ControlMode === 'modern' ? '[M]' : '[C]';
   const m2 = p2ControlMode === 'modern' ? '[M]' : '[C]';
   const mode = playModeSelect.value;
-  const isConnected = (conn && conn.open);
 
-  if (mode === 'random' && isConnected && p1MatchRate !== null && p2MatchRate !== null) {
+  if (mode === 'random' && isOnlineMatched && p1MatchRate !== null && p2MatchRate !== null) {
     if (p1NameDisplay) p1NameDisplay.textContent = `${getRankTitle(p1MatchRate)}${p1Name}${m1} (R${p1MatchRate})`;
     if (p2NameDisplay) p2NameDisplay.textContent = `${getRankTitle(p2MatchRate)}${p2Name}${m2} (R${p2MatchRate})`;
     if (roomScoreBoard) roomScoreBoard.classList.add('hidden');
-  } else if (mode === 'online' && isConnected) {
+  } else if (mode === 'online' && isOnlineMatched) {
     if (p1NameDisplay) p1NameDisplay.textContent = `${p1Name}${m1}`;
     if (p2NameDisplay) p2NameDisplay.textContent = `${p2Name}${m2}`;
     if (roomScoreBoard) {
@@ -288,7 +290,8 @@ applyCustomStageBtn.addEventListener('click', () => {
 });
 playModeSelect.addEventListener('change', () => {
   const mode = playModeSelect.value;
-  if (peer) { peer.destroy(); peer = null; conn = null; }
+  if (ws) { ws.close(); ws = null; }
+  isOnlineMatched = false;
   p1MatchRate = null;
   p2MatchRate = null;
   p1RoomWins = 0;
@@ -313,85 +316,100 @@ playModeSelect.addEventListener('change', () => {
   if (p2Group) p2Group.style.display = (mode !== 'local') ? 'none' : 'flex';
 });
 
+// ブラウザ標準 WebSocket 直接通信（公開ブローカーブロードキャストチャンネル）
 connectBtn.addEventListener('click', () => {
   const mode = playModeSelect.value;
   if (mode === 'local') return;
 
-  let roomId = '';
   let label = '';
-
   if (mode === 'online') {
     const pass = roomPassInput.value.trim();
     if (!pass) {
       connStatus.textContent = '※合言葉を入力してください';
       return;
     }
-    roomId = 'tofu-rhythm-battle-room-' + pass;
+    roomTopic = 'room-' + pass;
     label = `ルーム「${pass}」`;
-  } else if (mode === 'random') {
-    roomId = 'tofu-rhythm-battle-random-lobby';
+  } else {
+    roomTopic = 'random-global-lobby';
     label = 'ランダムマッチ';
   }
 
-  if (peer) peer.destroy();
+  if (ws) { ws.close(); ws = null; }
+  isOnlineMatched = false;
   p1RoomWins = 0;
   p2RoomWins = 0;
-  connStatus.textContent = `${label} 接続中...`;
+  connStatus.textContent = `${label} サーバー接続中...`;
 
-  peer = new Peer(roomId);
+  ws = new WebSocket('wss://ws.ifelse.io');
 
-  peer.on('open', () => {
+  const fallbackTimer = setTimeout(() => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (ws) ws.close();
+      ws = new WebSocket('wss://echo.websocket.org');
+      setupWsEvents(mode, label);
+    }
+  }, 2500);
+
+  ws.addEventListener('open', () => clearTimeout(fallbackTimer));
+  setupWsEvents(mode, label);
+});
+
+function setupWsEvents(mode, label) {
+  ws.onopen = () => {
     myOnlineRole = 1;
     p1MatchRate = myRating;
     connStatus.textContent = mode === 'random'
-      ? `対戦相手を募集中... (あなたは1P)`
-      : `${label} 作成完了！相手の入室待ち(あなたは1P)`;
-  });
+      ? `対戦相手を検索中... (待機中)`
+      : `${label} 待機中！相手の入室を待っています`;
+    syncOnline({ type: 'HELLO', rate: myRating });
+  };
 
-  peer.on('connection', (incomingConn) => {
-    conn = incomingConn;
-    setupPeerEvents();
-    conn.on('open', () => {
-      connStatus.textContent = `接続完了！(あなたは1P) BATTLE START!で開始`;
+  ws.onmessage = (event) => {
+    let msg = null;
+    try { msg = JSON.parse(event.data); } catch (e) { return; }
+    if (!msg || msg.room !== roomTopic || msg.sender === myClientId) return;
+
+    if (msg.type === 'HELLO') {
+      myOnlineRole = 1;
+      isOnlineMatched = true;
+      p1MatchRate = myRating;
+      p2MatchRate = msg.rate;
+      connStatus.textContent = `マッチング成立！(あなたは1P) BATTLE START!で開始`;
+
       const myName1 = p1NameInput ? p1NameInput.value.trim() || '1P豆腐' : p1Name;
-      syncOnline({ type: 'PROFILE', player: 1, name: myName1, rate: myRating });
-      syncOnline({ type: 'CTRL_MODE', player: 1, mode: p1ControlMode });
-      syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
-      syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
-      syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
-      updateRatingDisplay();
-    });
-  });
-
-  peer.on('error', (err) => {
-    if (err.type === 'unavailable-id') {
-      peer.destroy();
-      peer = new Peer();
-      peer.on('open', () => {
-        myOnlineRole = 2;
-        p2MatchRate = myRating;
-        conn = peer.connect(roomId);
-        setupPeerEvents();
-        conn.on('open', () => {
-          connStatus.textContent = `入室完了！(あなたは2P) 対戦準備OK！`;
-          const myName2 = p2NameInput ? p2NameInput.value.trim() || '2P豆腐' : p2Name;
-          syncOnline({ type: 'PROFILE', player: 2, name: myName2, rate: myRating });
-          syncOnline({ type: 'CTRL_MODE', player: 2, mode: p2ControlMode });
-          syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
-          syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
-          syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
-          updateRatingDisplay();
-        });
+      syncOnline({
+        type: 'WELCOME',
+        name1: myName1,
+        rate1: myRating,
+        ctrl1: p1ControlMode,
+        skin1: p1Tofu.dataset.skin,
+        eyes1: p1Tofu.dataset.eyes,
+        acc1: p1Tofu.dataset.acc
       });
-    } else {
-      connStatus.textContent = `通信エラー(${err.type}): 別の合言葉で試してください`;
-    }
-  });
-});
+      updateRatingDisplay();
+    } else if (msg.type === 'WELCOME') {
+      myOnlineRole = 2;
+      isOnlineMatched = true;
+      p1Name = msg.name1;
+      p1MatchRate = msg.rate1;
+      p2MatchRate = myRating;
+      p1ControlMode = msg.ctrl1;
+      if (p1ControlSelect) p1ControlSelect.value = msg.ctrl1;
+      p1Tofu.dataset.skin = msg.skin1;
+      p1Tofu.dataset.eyes = msg.eyes1;
+      p1Tofu.dataset.acc = msg.acc1;
+      updateSkillDescUI(1);
 
-function setupPeerEvents() {
-  conn.on('data', (msg) => {
-    if (msg.type === 'START') {
+      connStatus.textContent = `マッチング成立！(あなたは2P) 対戦準備OK！`;
+      const myName2 = p2NameInput ? p2NameInput.value.trim() || '2P豆腐' : p2Name;
+      syncOnline({ type: 'PROFILE', player: 2, name: myName2, rate: myRating });
+      syncOnline({ type: 'CTRL_MODE', player: 2, mode: p2ControlMode });
+      syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
+      syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
+      syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
+      updateRatingDisplay();
+    } else if (msg.type === 'START') {
       bpm = msg.bpm;
       rhythmPattern = msg.rhythmPattern;
       initBattleState();
@@ -414,18 +432,17 @@ function setupPeerEvents() {
       updateRatingDisplay();
       updateSkillDescUI(msg.player);
     }
-  });
+  };
 
-  conn.on('close', () => {
-    connStatus.textContent = `相手との接続が切れました`;
-    p1MatchRate = null;
-    p2MatchRate = null;
-    updateRatingDisplay();
-  });
+  ws.onerror = () => {
+    connStatus.textContent = `通信エラー：再試行してください`;
+  };
 }
 
 function syncOnline(data) {
-  if (playModeSelect.value !== 'local' && conn && conn.open) conn.send(data);
+  if (playModeSelect.value !== 'local' && ws && ws.readyState === WebSocket.OPEN && roomTopic) {
+    ws.send(JSON.stringify({ ...data, room: roomTopic, sender: myClientId }));
+  }
 }
 startBtn.addEventListener('click', startBattle);
 
@@ -470,7 +487,7 @@ function recordPlayerRhythm(playerNum) {
 
   if (state.lastTime > 0) {
     const interval = now - state.lastTime;
-    if (state.prevInterval > 0 && interval >= 200 && interval <= 3000) {
+    if (state.prevInterval > 0 && interval >= 120 && interval <= 3000) {
       const diffRatio = Math.abs(interval - state.prevInterval) / state.prevInterval;
       if (diffRatio <= tolerance) {
         state.combo++;
@@ -484,6 +501,7 @@ function recordPlayerRhythm(playerNum) {
     state.prevInterval = interval;
   }
   state.lastTime = now;
+  updateChargeUI();
 }
 
 function updateHpUI() {
@@ -526,7 +544,7 @@ function prepareNextStep(nextPhase) {
   if (mult === 0) {
     isFeintStep = true;
     currentStepDuration = baseMs * 0.85;
-    centerPrompt.textContent = 'FEINT! (溜めチャンス)';
+    centerPrompt.textContent = 'FEINT! (リズム刻みチャンス)';
     playTone(220, 'triangle', 0.06);
   } else {
     isFeintStep = false;
@@ -545,7 +563,7 @@ function prepareNextStep(nextPhase) {
       const rState = attacker === 1 ? p1Rhythm : p2Rhythm;
       subText.textContent = rState.active
         ? `♪ マイリズム継続中 (x${rState.combo})！威力UPボーナス！`
-        : '自分なりの一定テンポで押しても♪マイリズムボーナス発動！';
+        : '相手ターンでも一定テンポで押せば♪コンボ維持可能！';
       centerPrompt.textContent = `${getPlayerName(attacker)} INPUT`;
       playTone(440, 'sine', 0.07);
     } else {
@@ -568,7 +586,6 @@ function prepareNextStep(nextPhase) {
   }
   stepStartTime = performance.now();
 }
-
 window.addEventListener('keydown', (e) => {
   if (!isPlaying || e.repeat) return;
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
@@ -582,6 +599,15 @@ window.addEventListener('keydown', (e) => {
     if (P2_KEYS[e.code]) { player = 2; dir = P2_KEYS[e.code]; }
   }
   if (!player || !dir) return;
+
+  const isMyActiveTurn = (!isFeintStep && ((turnPhase === 'LEAD' && player === attacker && !leadDir) || (turnPhase === 'REACT' && player !== attacker && !reactDir)));
+  if (!isMyActiveTurn) {
+    recordPlayerRhythm(player);
+    const rState = player === 1 ? p1Rhythm : p2Rhythm;
+    if (rState.active) {
+      subText.textContent = `${getPlayerName(player)} リズムキープ中！(♪x${rState.combo})`;
+    }
+  }
 
   if (player === 1) p1HoldingDir = dir;
   else p2HoldingDir = dir;
@@ -619,6 +645,7 @@ window.addEventListener('keyup', (e) => {
     }
   }
 });
+
 function handlePlayerInput(player, dir, level, isFromRemote) {
   if (turnPhase === 'LEAD' && player === attacker && !leadDir) {
     leadDir = dir;
@@ -716,7 +743,6 @@ function loop() {
   }
   animId = requestAnimationFrame(loop);
 }
-
 function calcSkillDamage(baseDmg, atkPlayer, defPlayer, context) {
   const atkTofu = atkPlayer === 1 ? p1Tofu : p2Tofu;
   const defTofu = defPlayer === 1 ? p1Tofu : p2Tofu;
@@ -890,9 +916,8 @@ function finishBattle() {
   centerPrompt.textContent = `${winner} VICTORY!`;
 
   const mode = playModeSelect.value;
-  const isConnected = (conn && conn.open);
 
-  if (mode === 'random' && isConnected && p1MatchRate !== null && p2MatchRate !== null) {
+  if (mode === 'random' && isOnlineMatched && p1MatchRate !== null && p2MatchRate !== null) {
     const expected1 = 1 / (1 + Math.pow(10, (p2MatchRate - p1MatchRate) / 400));
     const delta = Math.round(32 * ((p1Won ? 1 : 0) - expected1));
 
@@ -906,7 +931,7 @@ function finishBattle() {
     const myDelta = myOnlineRole === 1 ? delta : -delta;
     const sign = myDelta >= 0 ? '+' : '';
     subText.textContent = `レート戦結果: あなた (${sign}${myDelta} ? R${myRating})`;
-  } else if (mode === 'online' && isConnected) {
+  } else if (mode === 'online' && isOnlineMatched) {
     if (p1Won) p1RoomWins++;
     else p2RoomWins++;
     updateRatingDisplay();
@@ -923,6 +948,16 @@ function finishBattle() {
 function pressVirtualButton(player, dir) {
   if (!isPlaying) return;
   const targetPlayer = (playModeSelect.value !== 'local') ? myOnlineRole : player;
+
+  const isMyActiveTurn = (!isFeintStep && ((turnPhase === 'LEAD' && targetPlayer === attacker && !leadDir) || (turnPhase === 'REACT' && targetPlayer !== attacker && !reactDir)));
+  if (!isMyActiveTurn) {
+    recordPlayerRhythm(targetPlayer);
+    const rState = targetPlayer === 1 ? p1Rhythm : p2Rhythm;
+    if (rState.active) {
+      subText.textContent = `${getPlayerName(targetPlayer)} リズムキープ中！(♪x${rState.combo})`;
+    }
+  }
+
   if (targetPlayer === 1) p1HoldingDir = dir;
   else p2HoldingDir = dir;
   syncOnline({ type: 'HOLD', player: targetPlayer, dir });
@@ -953,18 +988,8 @@ function releaseVirtualButton(player, dir) {
 document.querySelectorAll('.dpad-btn').forEach(btn => {
   const player = Number(btn.dataset.player);
   const dir = btn.dataset.dir;
-  btn.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    btn.classList.add('pressed');
-    pressVirtualButton(player, dir);
-  }, { passive: false });
-
-  btn.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    btn.classList.remove('pressed');
-    releaseVirtualButton(player, dir);
-  }, { passive: false });
-
+  btn.addEventListener('touchstart', (e) => { e.preventDefault(); btn.classList.add('pressed'); pressVirtualButton(player, dir); }, { passive: false });
+  btn.addEventListener('touchend', (e) => { e.preventDefault(); btn.classList.remove('pressed'); releaseVirtualButton(player, dir); }, { passive: false });
   btn.addEventListener('touchcancel', (e) => {
     e.preventDefault();
     btn.classList.remove('pressed');
