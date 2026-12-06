@@ -37,11 +37,10 @@ const p2SkillDesc = document.getElementById('p2-skill-desc');
 const p1ControlSelect = document.getElementById('p1-control-mode');
 const p2ControlSelect = document.getElementById('p2-control-mode');
 
-// ユーザーネーム＆統一されたマイレート（1つに統一）
 let p1Name = localStorage.getItem('tofu_p1_name') || '1P豆腐';
 let p2Name = localStorage.getItem('tofu_p2_name') || '2P豆腐';
 let myRating = Number(localStorage.getItem('tofu_my_rate')) || 1500;
-let p1MatchRate = null; // マッチング成立後のみセットされる
+let p1MatchRate = null;
 let p2MatchRate = null;
 
 let p1ControlMode = 'classic';
@@ -158,7 +157,6 @@ function getRankTitle(rate) {
   return '【崩れ豆腐】';
 }
 
-// ローカル・未マッチング時はレート非表示、マッチング後のみお互いのレートを表示
 function updateRatingDisplay() {
   if (myRateBadge) {
     myRateBadge.textContent = `マイレート: ${getRankTitle(myRating)} R${myRating}`;
@@ -276,7 +274,6 @@ applyCustomStageBtn.addEventListener('click', () => {
   }
 });
 
-// 対戦モード切り替え（ローカル / 合言葉 / ランダムマッチ）
 playModeSelect.addEventListener('change', () => {
   const mode = playModeSelect.value;
   if (peer) { peer.destroy(); peer = null; conn = null; }
@@ -302,14 +299,12 @@ playModeSelect.addEventListener('change', () => {
   if (p2Group) p2Group.style.display = (mode !== 'local') ? 'none' : 'flex';
 });
 
-// 日本語・記号の合言葉でもPeerJSでエラーにならない安全なID変換
 function encodeSafeRoomId(rawPass) {
   const hex = Array.from(new TextEncoder().encode(rawPass))
     .map(b => b.toString(16).padStart(2, '0')).join('');
   return 'tofu-battle-v2-' + hex;
 }
 
-// 合言葉ルーム接続 ＆ ランダムマッチ接続処理
 connectBtn.addEventListener('click', () => {
   const mode = playModeSelect.value;
   if (mode === 'local') return;
@@ -326,7 +321,6 @@ connectBtn.addEventListener('click', () => {
     roomId = encodeSafeRoomId(pass);
     label = `ルーム「${pass}」`;
   } else if (mode === 'random') {
-    // ランダムマッチ用グローバル待機ロビーID
     roomId = 'tofu-battle-v2-random-lobby-01';
     label = 'ランダムマッチ';
   }
@@ -361,7 +355,6 @@ connectBtn.addEventListener('click', () => {
 
   peer.on('error', (err) => {
     if (err.type === 'unavailable-id') {
-      // すでに1P（ホスト）が待機中なので、2P（ゲスト）として接続する
       peer.destroy();
       peer = new Peer({ debug: 1 });
       peer.on('open', () => {
@@ -488,14 +481,15 @@ function updateHpUI() {
   p2HpEl.style.width = Math.min(100, Math.max(0, p2Hp)) + '%';
 }
 
+// 半チャージ（50%）到達後から黄色に光るように変更
 function updateChargeUI() {
   if (p1ChargeEl) p1ChargeEl.style.width = Math.min(100, p1Charge) + '%';
   if (p2ChargeEl) p2ChargeEl.style.width = Math.min(100, p2Charge) + '%';
-  p1Tofu.classList.toggle('charging-aura', p1HoldingDir !== null && p1Charge < 100);
+  p1Tofu.classList.toggle('charging-aura', p1Charge >= 50 && p1Charge < 100);
   p1Tofu.classList.toggle('max-charged', p1Charge >= 100);
   p1Tofu.classList.toggle('speed-buffed', p1GuardSpeedBuff || p1Rhythm.active);
 
-  p2Tofu.classList.toggle('charging-aura', p2HoldingDir !== null && p2Charge < 100);
+  p2Tofu.classList.toggle('charging-aura', p2Charge >= 50 && p2Charge < 100);
   p2Tofu.classList.toggle('max-charged', p2Charge >= 100);
   p2Tofu.classList.toggle('speed-buffed', p2GuardSpeedBuff || p2Rhythm.active);
 }
@@ -877,7 +871,6 @@ function animateAttack(atkPlayer, defPlayer, impactLevel = 0) {
   triggerImpactEffect(defPlayer, impactLevel);
 }
 
-// 勝敗終了＆統一マイレート変動（オンライン接続中のみ変動）
 function finishBattle() {
   isPlaying = false;
   p1HoldingDir = null;
