@@ -33,11 +33,15 @@ const p1NameDisplay = document.getElementById('p1-name-display');
 const p2NameDisplay = document.getElementById('p2-name-display');
 const p1SkillDesc = document.getElementById('p1-skill-desc');
 const p2SkillDesc = document.getElementById('p2-skill-desc');
+const p1ControlSelect = document.getElementById('p1-control-mode');
+const p2ControlSelect = document.getElementById('p2-control-mode');
 
 let p1Name = localStorage.getItem('tofu_p1_name') || '1P豆腐';
 let p2Name = localStorage.getItem('tofu_p2_name') || '2P豆腐';
 let p1Rating = Number(localStorage.getItem('tofu_p1_rate')) || 1500;
 let p2Rating = Number(localStorage.getItem('tofu_p2_rate')) || 1500;
+let p1ControlMode = 'classic'; // 'classic' or 'modern'
+let p2ControlMode = 'classic';
 
 let bpm = 125;
 let rhythmPattern = new Array(1, 1, 1, 1);
@@ -64,11 +68,13 @@ let p2HoldingDir = null;
 let p1Charge = 0;
 let p2Charge = 0;
 
-// パーツ特殊効果用の状態フラグ
-let p1GuardSpeedBuff = false; // ハチマキ用：防御成功後のチャージ速度アップ
+let p1GuardSpeedBuff = false;
 let p2GuardSpeedBuff = false;
-let p1PassPowerBuff = false;  // アクセサリーなし用：パス後の攻撃力アップ
+let p1PassPowerBuff = false;
 let p2PassPowerBuff = false;
+
+let p1Rhythm = { lastTime: 0, prevInterval: 0, combo: 0, active: false };
+let p2Rhythm = { lastTime: 0, prevInterval: 0, combo: 0, active: false };
 
 let peer = null;
 let conn = null;
@@ -79,7 +85,6 @@ const P2_KEYS = { ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRigh
 const SYMBOLS = { UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→' };
 const OPPOSITE = { UP: 'DOWN', DOWN: 'UP', LEFT: 'RIGHT', RIGHT: 'LEFT' };
 
-// サウンド生成（通常ビープ＋重低音インパクト音）
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 function playTone(freq, type = 'sine', dur = 0.08) {
   if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -94,7 +99,6 @@ function playTone(freq, type = 'sine', dur = 0.08) {
   osc.stop(audioCtx.currentTime + dur);
 }
 
-// 半チャージ・全チャージ用の重い衝撃サウンド
 function playHeavyImpactSound(level) {
   if (audioCtx.state === 'suspended') audioCtx.resume();
   const now = audioCtx.currentTime;
@@ -104,7 +108,6 @@ function playHeavyImpactSound(level) {
     return;
   }
 
-  // 1. 腹に響く重低音サブベース（周波数急降下）
   const subOsc = audioCtx.createOscillator();
   const subGain = audioCtx.createGain();
   subOsc.type = level === 2 ? 'sawtooth' : 'triangle';
@@ -119,14 +122,11 @@ function playHeavyImpactSound(level) {
   subOsc.start(now);
   subOsc.stop(now + (level === 2 ? 0.38 : 0.26));
 
-  // 2. 全チャージ時は爆発ノイズ（地響き）も重ねる
   if (level === 2) {
     const bufferSize = Math.floor(audioCtx.sampleRate * 0.32);
     const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
+    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
     const noise = audioCtx.createBufferSource();
     noise.buffer = noiseBuffer;
 
@@ -145,7 +145,6 @@ function playHeavyImpactSound(level) {
     noise.start(now);
   }
 }
-// レート連動・称号判定
 function getRankTitle(rate) {
   if (rate >= 1800) return '【豆腐神】';
   if (rate >= 1650) return '【豆腐師範】';
@@ -156,12 +155,13 @@ function getRankTitle(rate) {
 }
 
 function updateRatingDisplay() {
-  if (p1NameDisplay) p1NameDisplay.textContent = `${getRankTitle(p1Rating)}${p1Name} (R${p1Rating})`;
-  if (p2NameDisplay) p2NameDisplay.textContent = `${getRankTitle(p2Rating)}${p2Name} (R${p2Rating})`;
+  const m1 = p1ControlMode === 'modern' ? '[M]' : '[C]';
+  const m2 = p2ControlMode === 'modern' ? '[M]' : '[C]';
+  if (p1NameDisplay) p1NameDisplay.textContent = `${getRankTitle(p1Rating)}${p1Name}${m1} (R${p1Rating})`;
+  if (p2NameDisplay) p2NameDisplay.textContent = `${getRankTitle(p2Rating)}${p2Name}${m2} (R${p2Rating})`;
 }
 updateRatingDisplay();
 
-// アバターパーツ毎の特殊スキル説明更新
 const PART_SKILLS = {
   skin: { white: '標準', fried: '被ダメ-2', matcha: '防御時HP+4', sesame: '溜め速度+20%', chili: '全火力+3' },
   eyes: { normal: '標準', angry: '反撃+5', chill: 'ミス被ダメ-3', star: '全溜め+7' },
@@ -171,14 +171,34 @@ const PART_SKILLS = {
 function updateSkillDescUI(playerNum) {
   const tofu = playerNum === 1 ? p1Tofu : p2Tofu;
   const descEl = playerNum === 1 ? p1SkillDesc : p2SkillDesc;
+  const mode = playerNum === 1 ? p1ControlMode : p2ControlMode;
   if (!tofu || !descEl) return;
   const s1 = PART_SKILLS.skin[tofu.dataset.skin] || '標準';
   const s2 = PART_SKILLS.eyes[tofu.dataset.eyes] || '標準';
   const s3 = PART_SKILLS.acc[tofu.dataset.acc] || '標準';
-  descEl.textContent = `スキル: ${s1} / ${s2} / ${s3}`;
+  const modeTag = mode === 'modern' ? '【モダン:リズム超緩和/火力-1】' : '【クラシック:標準】';
+  descEl.textContent = `${modeTag} ${s1} / ${s2} / ${s3}`;
 }
 updateSkillDescUI(1);
 updateSkillDescUI(2);
+
+if (p1ControlSelect) {
+  p1ControlSelect.addEventListener('change', () => {
+    p1ControlMode = p1ControlSelect.value;
+    updateRatingDisplay();
+    updateSkillDescUI(1);
+    syncOnline({ type: 'CTRL_MODE', player: 1, mode: p1ControlMode });
+  });
+}
+
+if (p2ControlSelect) {
+  p2ControlSelect.addEventListener('change', () => {
+    p2ControlMode = p2ControlSelect.value;
+    updateRatingDisplay();
+    updateSkillDescUI(2);
+    syncOnline({ type: 'CTRL_MODE', player: 2, mode: p2ControlMode });
+  });
+}
 
 if (p1NameInput) {
   p1NameInput.value = p1Name;
@@ -271,6 +291,7 @@ connectBtn.addEventListener('click', () => {
     conn.on('open', () => {
       connStatus.textContent = `2Pが入室しました！バトル開始できます`;
       syncOnline({ type: 'PROFILE', player: 1, name: p1Name, rate: p1Rating });
+      syncOnline({ type: 'CTRL_MODE', player: 1, mode: p1ControlMode });
       syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
       syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
       syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
@@ -288,6 +309,7 @@ connectBtn.addEventListener('click', () => {
         conn.on('open', () => {
           connStatus.textContent = `ルーム「${pass}」に入室完了！(あなたは2P)`;
           syncOnline({ type: 'PROFILE', player: 2, name: p2Name, rate: p2Rating });
+          syncOnline({ type: 'CTRL_MODE', player: 2, mode: p2ControlMode });
           syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
           syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
           syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
@@ -318,6 +340,11 @@ function setupPeerEvents() {
       if (msg.player === 1) { p1Name = msg.name; p1Rating = msg.rate; }
       else { p2Name = msg.name; p2Rating = msg.rate; }
       updateRatingDisplay();
+    } else if (msg.type === 'CTRL_MODE') {
+      if (msg.player === 1) { p1ControlMode = msg.mode; if (p1ControlSelect) p1ControlSelect.value = msg.mode; }
+      else { p2ControlMode = msg.mode; if (p2ControlSelect) p2ControlSelect.value = msg.mode; }
+      updateRatingDisplay();
+      updateSkillDescUI(msg.player);
     }
   });
 
@@ -340,7 +367,6 @@ function initBattleState() {
   cancelAnimationFrame(animId);
   p1Hp = 100;
   p2Hp = 100;
-  // 王冠（crown）装備時は初期チャージ50%でスタート
   p1Charge = p1Tofu.dataset.acc === 'crown' ? 50 : 0;
   p2Charge = p2Tofu.dataset.acc === 'crown' ? 50 : 0;
   p1HoldingDir = null;
@@ -349,6 +375,11 @@ function initBattleState() {
   p2GuardSpeedBuff = false;
   p1PassPowerBuff = false;
   p2PassPowerBuff = false;
+
+  // モダン操作選択時はバトル開始直後からマイリズム状態（初心者アシスト）を付与
+  p1Rhythm = { lastTime: 0, prevInterval: 0, combo: p1ControlMode === 'modern' ? 1 : 0, active: p1ControlMode === 'modern' };
+  p2Rhythm = { lastTime: 0, prevInterval: 0, combo: p2ControlMode === 'modern' ? 1 : 0, active: p2ControlMode === 'modern' };
+
   attacker = 1;
   patternIndex = 0;
   updateHpUI();
@@ -358,6 +389,31 @@ function initBattleState() {
   lastFrameTime = performance.now();
   prepareNextStep('LEAD');
   loop();
+}
+
+// マイリズム判定（クラシック: 誤差±18% / モダン: 誤差±45%の超緩和判定）
+function recordPlayerRhythm(playerNum) {
+  const now = performance.now();
+  const state = playerNum === 1 ? p1Rhythm : p2Rhythm;
+  const mode = playerNum === 1 ? p1ControlMode : p2ControlMode;
+  const tolerance = mode === 'modern' ? 0.45 : 0.18;
+
+  if (state.lastTime > 0) {
+    const interval = now - state.lastTime;
+    if (state.prevInterval > 0 && interval >= 200 && interval <= 3000) {
+      const diffRatio = Math.abs(interval - state.prevInterval) / state.prevInterval;
+      if (diffRatio <= tolerance) {
+        state.combo++;
+        state.active = true;
+        playTone(1046, 'sine', 0.04);
+      } else {
+        state.combo = 0;
+        state.active = false;
+      }
+    }
+    state.prevInterval = interval;
+  }
+  state.lastTime = now;
 }
 
 function updateHpUI() {
@@ -370,11 +426,11 @@ function updateChargeUI() {
   if (p2ChargeEl) p2ChargeEl.style.width = Math.min(100, p2Charge) + '%';
   p1Tofu.classList.toggle('charging-aura', p1HoldingDir !== null && p1Charge < 100);
   p1Tofu.classList.toggle('max-charged', p1Charge >= 100);
-  p1Tofu.classList.toggle('speed-buffed', p1GuardSpeedBuff);
+  p1Tofu.classList.toggle('speed-buffed', p1GuardSpeedBuff || p1Rhythm.active);
 
   p2Tofu.classList.toggle('charging-aura', p2HoldingDir !== null && p2Charge < 100);
   p2Tofu.classList.toggle('max-charged', p2Charge >= 100);
-  p2Tofu.classList.toggle('speed-buffed', p2GuardSpeedBuff);
+  p2Tofu.classList.toggle('speed-buffed', p2GuardSpeedBuff || p2Rhythm.active);
 }
 
 function updateRoleBadges() {
@@ -416,7 +472,10 @@ function prepareNextStep(nextPhase) {
       p1Tofu.classList.remove('dash-right', 'dash-left', 'guard-pose', 'hit-shake');
       p2Tofu.classList.remove('dash-right', 'dash-left', 'guard-pose', 'hit-shake');
       phaseText.textContent = `${getPlayerName(attacker)} の先出し！`;
-      subText.textContent = '短押し＝通常 ／ 半溜め＝+強化 ／ 全溜め＝★必殺！';
+      const rState = attacker === 1 ? p1Rhythm : p2Rhythm;
+      subText.textContent = rState.active
+        ? `♪ マイリズム継続中 (x${rState.combo})！威力UPボーナス！`
+        : '自分なりの一定テンポで押しても♪マイリズムボーナス発動！';
       centerPrompt.textContent = `${getPlayerName(attacker)} INPUT`;
       playTone(440, 'sine', 0.07);
     } else {
@@ -494,7 +553,8 @@ function handlePlayerInput(player, dir, level, isFromRemote) {
   if (turnPhase === 'LEAD' && player === attacker && !leadDir) {
     leadDir = dir;
     chargeLevel = level;
-    // 攻撃確定時にハチマキの加速バフを消費
+    recordPlayerRhythm(player);
+
     if (player === 1) p1GuardSpeedBuff = false;
     else p2GuardSpeedBuff = false;
     updateChargeUI();
@@ -515,6 +575,8 @@ function handlePlayerInput(player, dir, level, isFromRemote) {
     if (!isFromRemote) syncOnline({ type: 'INPUT', player, dir, chargeLevel: level });
   } else if (turnPhase === 'REACT' && player !== attacker && !reactDir) {
     reactDir = dir;
+    recordPlayerRhythm(player);
+    updateChargeUI();
     if (player === 1) p1ActionBox.textContent = SYMBOLS[dir];
     else p2ActionBox.textContent = SYMBOLS[dir];
     if (!isFromRemote) syncOnline({ type: 'INPUT', player, dir, chargeLevel: 0 });
@@ -527,14 +589,15 @@ function loop() {
   const dt = now - lastFrameTime;
   lastFrameTime = now;
 
-  // パーツスキルによるチャージ速度計算（黒ゴマ:+20% / ハチマキ防御バフ:+45%）
   let p1Speed = 155;
   if (p1Tofu.dataset.skin === 'sesame') p1Speed *= 1.20;
   if (p1GuardSpeedBuff) p1Speed *= 1.45;
+  if (p1Rhythm.active) p1Speed *= 1.15;
 
   let p2Speed = 155;
   if (p2Tofu.dataset.skin === 'sesame') p2Speed *= 1.20;
   if (p2GuardSpeedBuff) p2Speed *= 1.45;
+  if (p2Rhythm.active) p2Speed *= 1.15;
 
   if (p1HoldingDir && p1Charge < 100) {
     const prev = p1Charge;
@@ -562,7 +625,6 @@ function loop() {
       prepareNextStep(turnPhase);
     } else if (turnPhase === 'LEAD') {
       if (!leadDir) {
-        // アクセサリー「なし」装備時はパス後に攻撃力アップバフ付与
         const passerTofu = attacker === 1 ? p1Tofu : p2Tofu;
         if (passerTofu.dataset.acc === 'none') {
           if (attacker === 1) p1PassPowerBuff = true;
@@ -585,25 +647,29 @@ function loop() {
   animId = requestAnimationFrame(loop);
 }
 
-// パーツスキルを反映したダメージ計算ヘルパー
 function calcSkillDamage(baseDmg, atkPlayer, defPlayer, context) {
   const atkTofu = atkPlayer === 1 ? p1Tofu : p2Tofu;
   const defTofu = defPlayer === 1 ? p1Tofu : p2Tofu;
+  const atkRhythm = atkPlayer === 1 ? p1Rhythm : p2Rhythm;
+  const atkMode = atkPlayer === 1 ? p1ControlMode : p2ControlMode;
   let dmg = baseDmg;
 
-  // 攻撃側スキル
-  if (atkTofu.dataset.skin === 'chili') dmg += 3; // 唐辛子：全火力+3
-  if (context === 'COUNTER' && atkTofu.dataset.eyes === 'angry') dmg += 5; // つり目：反撃+5
-  if (context === 'NORMAL_HIT' && chargeLevel === 2 && atkTofu.dataset.eyes === 'star') dmg += 7; // キラ目：必殺+7
-  if (context === 'NORMAL_HIT' && chargeLevel === 1 && atkTofu.dataset.acc === 'glasses') dmg += 4; // メガネ：半溜め+4
+  // モダン操作選択時は緩い判定と引き換えに基本火力 -1
+  if (atkMode === 'modern') dmg -= 1;
+
+  if (atkRhythm.active) dmg += 3;
+
+  if (atkTofu.dataset.skin === 'chili') dmg += 3;
+  if (context === 'COUNTER' && atkTofu.dataset.eyes === 'angry') dmg += 5;
+  if (context === 'NORMAL_HIT' && chargeLevel === 2 && atkTofu.dataset.eyes === 'star') dmg += 7;
+  if (context === 'NORMAL_HIT' && chargeLevel === 1 && atkTofu.dataset.acc === 'glasses') dmg += 4;
   if (context === 'NORMAL_HIT') {
     if (atkPlayer === 1 && p1PassPowerBuff) { dmg += 3; p1PassPowerBuff = false; }
     if (atkPlayer === 2 && p2PassPowerBuff) { dmg += 3; p2PassPowerBuff = false; }
   }
 
-  // 防御側スキル
-  if (defTofu.dataset.skin === 'fried') dmg -= 2; // 厚揚げ：被ダメ-2
-  if (context === 'NORMAL_HIT' && defTofu.dataset.eyes === 'chill') dmg -= 3; // ジト目：反応ミス被ダメ-3
+  if (defTofu.dataset.skin === 'fried') dmg -= 2;
+  if (context === 'NORMAL_HIT' && defTofu.dataset.eyes === 'chill') dmg -= 3;
 
   return Math.max(1, dmg);
 }
@@ -611,13 +677,17 @@ function calcSkillDamage(baseDmg, atkPlayer, defPlayer, context) {
 function resolveTurn() {
   const defender = attacker === 1 ? 2 : 1;
   const defTofu = defender === 1 ? p1Tofu : p2Tofu;
+  const defRhythm = defender === 1 ? p1Rhythm : p2Rhythm;
+  const atkRhythm = attacker === 1 ? p1Rhythm : p2Rhythm;
 
   if (!reactDir) {
     const base = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 23 : 16);
     const dmg = calcSkillDamage(base, attacker, defender, 'NORMAL_HIT');
     dealDamage(defender, dmg, chargeLevel);
     animateAttack(attacker, defender, chargeLevel);
-    centerPrompt.textContent = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'TOO SLOW! HIT!');
+    centerPrompt.textContent = atkRhythm.active
+      ? `♪MY RHYTHM HIT! (-${dmg})`
+      : (chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'TOO SLOW! HIT!'));
     return;
   }
 
@@ -626,7 +696,15 @@ function resolveTurn() {
     const dmg = calcSkillDamage(base, defender, attacker, 'COUNTER');
     dealDamage(attacker, dmg, chargeLevel);
     animateAttack(defender, attacker, chargeLevel);
-    centerPrompt.textContent = chargeLevel === 2 ? 'MAX COUNTER!!' : 'COUNTER!!';
+
+    if (defRhythm.active) {
+      if (defender === 1) p1Charge = Math.min(100, p1Charge + 20);
+      else p2Charge = Math.min(100, p2Charge + 20);
+      updateChargeUI();
+      centerPrompt.textContent = `♪RHYTHM COUNTER! (-${dmg})`;
+    } else {
+      centerPrompt.textContent = chargeLevel === 2 ? 'MAX COUNTER!!' : 'COUNTER!!';
+    }
     attacker = defender;
     updateRoleBadges();
   } else if (reactDir === leadDir) {
@@ -636,19 +714,22 @@ function resolveTurn() {
       animateAttack(attacker, defender, 2);
       centerPrompt.textContent = '★GUARD CRUSH!!';
     } else {
-      // 防御成功！パーツスキル発動
       p1Tofu.classList.add('guard-pose');
       p2Tofu.classList.add('guard-pose');
       let msg = 'GUARD! TURN CHANGE';
 
-      // 抹茶スキル：防御成功時にHP+4回復
+      if (defRhythm.active) {
+        if (defender === 1) p1Charge = Math.min(100, p1Charge + 20);
+        else p2Charge = Math.min(100, p2Charge + 20);
+        updateChargeUI();
+        msg = '♪MY RHYTHM GUARD (+20%)!';
+      }
       if (defTofu.dataset.skin === 'matcha') {
         if (defender === 1) p1Hp = Math.min(100, p1Hp + 4);
         else p2Hp = Math.min(100, p2Hp + 4);
         updateHpUI();
         msg = 'GUARD & HEAL +4!';
       }
-      // ハチマキスキル：防御成功時にチャージ速度アップバフ付与
       if (defTofu.dataset.acc === 'band') {
         if (defender === 1) p1GuardSpeedBuff = true;
         else p2GuardSpeedBuff = true;

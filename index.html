@@ -124,12 +124,16 @@
       </div>
     </div>
 
-    <!-- アバター＆ユーザーネームカスタムパネル -->
+    <!-- アバター＆ユーザーネーム＆操作タイプカスタムパネル -->
     <div id="avatar-customizer">
       <div class="custom-box">
         <div class="custom-col">
           <strong>1P:</strong>
           <input type="text" id="p1-name-input" class="name-input" placeholder="1Pの名前" maxlength="10" value="1P豆腐">
+          <select id="p1-control-mode" title="操作タイプ選択">
+            <option value="classic">クラシック(標準)</option>
+            <option value="modern">モダン(リズム緩和)</option>
+          </select>
           <select class="avatar-opt" data-player="1" data-part="skin">
             <option value="white">絹ごし(標準)</option>
             <option value="fried">厚揚げ(被ダメ-2)</option>
@@ -157,6 +161,10 @@
         <div class="custom-col">
           <strong>2P:</strong>
           <input type="text" id="p2-name-input" class="name-input" placeholder="2Pの名前" maxlength="10" value="2P豆腐">
+          <select id="p2-control-mode" title="操作タイプ選択">
+            <option value="classic">クラシック(標準)</option>
+            <option value="modern">モダン(リズム緩和)</option>
+          </select>
           <select class="avatar-opt" data-player="2" data-part="skin">
             <option value="chili">唐辛子(全火力+3)</option>
             <option value="white">絹ごし(標準)</option>
