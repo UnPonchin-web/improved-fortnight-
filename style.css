@@ -24,12 +24,13 @@ html, body {
 }
 
 #game-container {
-  width: 900px;
+  width: 920px;
+  max-width: 96vw;
   max-height: 98dvh;
   background: #1c1e33;
   border: 3px solid #3a3f6b;
   border-radius: 14px;
-  padding: 16px;
+  padding: 14px 18px;
   box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6);
   overflow: hidden !important;
   display: flex;
@@ -44,7 +45,7 @@ html, body {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   background: #141626;
   padding: 8px 12px;
   border-radius: 8px;
@@ -117,7 +118,7 @@ button:disabled, input:disabled {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .hp-box {
@@ -182,39 +183,47 @@ button:disabled, input:disabled {
   color: #b8c1ec;
 }
 
-/* バトルアリーナ */
+/* バトルアリーナ（PC・iPad共通で中央揃い横並び配置） */
 #arena {
   position: relative;
-  height: 240px;
+  height: 220px;
   background: radial-gradient(circle, #25294a 0%, #141626 100%);
   border: 2px solid #3a3f6b;
   border-radius: 10px;
   display: flex;
-  justify-content: space-around;
+  justify-content: space-between;
   align-items: center;
+  padding: 0 36px;
   overflow: hidden;
 }
 
 .fighter-area {
+  position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 20px;
   z-index: 2;
 }
 
+/* 2P側（右側）は矢印カードを内側（中央のリング隣）に配置 */
+#arena .fighter-area:last-child {
+  flex-direction: row-reverse;
+}
+
 .action-card {
-  width: 52px;
-  height: 52px;
-  background: #0d0e1a;
-  border: 2px solid #4e5694;
-  border-radius: 8px;
+  width: 68px;
+  height: 68px;
+  background: #101326;
+  border: 3px solid #fca311;
+  border-radius: 12px;
   display: flex;
   justify-content: center;
   align-items: center;
-  font-size: 22px;
-  font-weight: bold;
-  color: #fca311;
+  font-size: 34px;
+  font-weight: 900;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(252, 163, 17, 0.4);
 }
 /* 豆腐アバター造形 */
 .tofu {
@@ -323,8 +332,8 @@ button:disabled, input:disabled {
 }
 
 /* アクション演出 */
-.dash-right { transform: translateX(85px) scale(1.12); }
-.dash-left  { transform: translateX(-85px) scale(1.12); }
+.dash-right { transform: translateX(65px) scale(1.1); }
+.dash-left  { transform: translateX(-65px) scale(1.1); }
 .guard-pose { transform: scale(0.88); box-shadow: 0 0 25px #4cc9f0; }
 .hit-shake  { animation: shake 0.22s; filter: brightness(1.8) sepia(1) hue-rotate(-50deg); }
 
@@ -334,15 +343,20 @@ button:disabled, input:disabled {
   75% { transform: translateX(18px); }
 }
 
-/* チャージ必殺ゲージ＆オーラ演出 */
+/* チャージ必殺ゲージ（豆腐の真下にピタッと配置） */
 .charge-bar-bg {
-  width: 92px;
+  position: absolute;
+  bottom: -22px;
+  width: 96px;
   height: 8px;
   background: #0d0e1a;
   border: 1px solid #4e5694;
   border-radius: 4px;
   overflow: hidden;
 }
+
+#arena .fighter-area:first-child .charge-bar-bg { left: 0; }
+#arena .fighter-area:last-child .charge-bar-bg  { right: 0; }
 
 .charge-bar {
   width: 0%;
@@ -360,10 +374,10 @@ button:disabled, input:disabled {
 }
 
 .special-card {
-  border-color: #fca311 !important;
+  border-color: #ff0055 !important;
   background: #3d1e00 !important;
   color: #ffbe0b !important;
-  box-shadow: 0 0 15px #fca311;
+  box-shadow: 0 0 18px #fca311;
 }
 
 /* リズム判定リング */
@@ -406,7 +420,7 @@ button:disabled, input:disabled {
   justify-content: space-around;
   align-items: center;
   margin-top: 8px;
-  padding: 8px;
+  padding: 6px;
   background: #141626;
   border-radius: 10px;
   gap: 12px;
@@ -426,14 +440,14 @@ button:disabled, input:disabled {
 
 .dpad {
   display: grid;
-  grid-template-columns: repeat(3, 50px);
-  grid-template-rows: repeat(3, 50px);
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
   gap: 4px;
 }
 
 .dpad-btn {
-  width: 50px;
-  height: 50px;
+  width: 46px;
+  height: 46px;
   font-size: 20px;
   background: #282c4a;
   border: 2px solid #5c67b3;
@@ -490,41 +504,49 @@ button:disabled, input:disabled {
   color: #a7b0d6;
 }
 
-/* iPad・スマホ画面向け1画面収まり最適化 */
+/* iPad・スマホ画面向け微調整 */
 @media (max-width: 1024px) {
   #game-container {
-    width: 96vw;
     padding: 10px;
   }
-  #top-bar, #stage-bar {
-    padding: 6px 10px;
-    margin-bottom: 6px;
-  }
-  #hud {
+  #top-bar, #stage-bar, #hud {
     margin-bottom: 6px;
   }
   #arena {
-    height: 185px;
+    height: 175px;
+    padding: 0 14px;
+  }
+  .fighter-area {
+    gap: 12px;
   }
   .tofu {
-    width: 76px;
-    height: 70px;
+    width: 74px;
+    height: 68px;
+  }
+  .charge-bar-bg {
+    width: 74px;
+    bottom: -16px;
   }
   .eyes {
-    left: 12px;
-    top: 24px;
+    left: 11px;
+    top: 23px;
   }
   .mouth {
-    left: 30px;
-    top: 42px;
+    left: 29px;
+    top: 41px;
   }
-  .dpad {
-    grid-template-columns: repeat(3, 44px);
-    grid-template-rows: repeat(3, 44px);
+  .action-card {
+    width: 56px;
+    height: 56px;
+    font-size: 28px;
   }
-  .dpad-btn {
-    width: 44px;
-    height: 44px;
+  #rhythm-center {
+    width: 125px;
+    height: 125px;
+  }
+  #target-ring {
+    width: 66px;
+    height: 66px;
   }
   #avatar-customizer {
     flex-direction: column;
