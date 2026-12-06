@@ -26,6 +26,7 @@ const playModeSelect = document.getElementById('play-mode');
 const roomPassInput = document.getElementById('room-pass');
 const connectBtn = document.getElementById('connect-btn');
 const connStatus = document.getElementById('conn-status');
+const myRateBadge = document.getElementById('my-rate-badge');
 
 const p1NameInput = document.getElementById('p1-name-input');
 const p2NameInput = document.getElementById('p2-name-input');
@@ -36,11 +37,14 @@ const p2SkillDesc = document.getElementById('p2-skill-desc');
 const p1ControlSelect = document.getElementById('p1-control-mode');
 const p2ControlSelect = document.getElementById('p2-control-mode');
 
+// ユーザーネーム＆統一されたマイレート（1つに統一）
 let p1Name = localStorage.getItem('tofu_p1_name') || '1P豆腐';
 let p2Name = localStorage.getItem('tofu_p2_name') || '2P豆腐';
-let p1Rating = Number(localStorage.getItem('tofu_p1_rate')) || 1500;
-let p2Rating = Number(localStorage.getItem('tofu_p2_rate')) || 1500;
-let p1ControlMode = 'classic'; // 'classic' or 'modern'
+let myRating = Number(localStorage.getItem('tofu_my_rate')) || 1500;
+let p1MatchRate = null; // マッチング成立後のみセットされる
+let p2MatchRate = null;
+
+let p1ControlMode = 'classic';
 let p2ControlMode = 'classic';
 
 let bpm = 125;
@@ -154,11 +158,22 @@ function getRankTitle(rate) {
   return '【崩れ豆腐】';
 }
 
+// ローカル・未マッチング時はレート非表示、マッチング後のみお互いのレートを表示
 function updateRatingDisplay() {
+  if (myRateBadge) {
+    myRateBadge.textContent = `マイレート: ${getRankTitle(myRating)} R${myRating}`;
+  }
   const m1 = p1ControlMode === 'modern' ? '[M]' : '[C]';
   const m2 = p2ControlMode === 'modern' ? '[M]' : '[C]';
-  if (p1NameDisplay) p1NameDisplay.textContent = `${getRankTitle(p1Rating)}${p1Name}${m1} (R${p1Rating})`;
-  if (p2NameDisplay) p2NameDisplay.textContent = `${getRankTitle(p2Rating)}${p2Name}${m2} (R${p2Rating})`;
+  const isMatched = (playModeSelect.value !== 'local' && conn && conn.open);
+
+  if (isMatched && p1MatchRate !== null && p2MatchRate !== null) {
+    if (p1NameDisplay) p1NameDisplay.textContent = `${getRankTitle(p1MatchRate)}${p1Name}${m1} (R${p1MatchRate})`;
+    if (p2NameDisplay) p2NameDisplay.textContent = `${getRankTitle(p2MatchRate)}${p2Name}${m2} (R${p2MatchRate})`;
+  } else {
+    if (p1NameDisplay) p1NameDisplay.textContent = `${p1Name}${m1}`;
+    if (p2NameDisplay) p2NameDisplay.textContent = `${p2Name}${m2}`;
+  }
 }
 updateRatingDisplay();
 
@@ -206,7 +221,7 @@ if (p1NameInput) {
     p1Name = p1NameInput.value.trim() || '1P豆腐';
     localStorage.setItem('tofu_p1_name', p1Name);
     updateRatingDisplay();
-    syncOnline({ type: 'PROFILE', player: 1, name: p1Name, rate: p1Rating });
+    if (myOnlineRole === 1) syncOnline({ type: 'PROFILE', player: 1, name: p1Name, rate: myRating });
   });
 }
 
@@ -216,7 +231,7 @@ if (p2NameInput) {
     p2Name = p2NameInput.value.trim() || '2P豆腐';
     localStorage.setItem('tofu_p2_name', p2Name);
     updateRatingDisplay();
-    syncOnline({ type: 'PROFILE', player: 2, name: p2Name, rate: p2Rating });
+    if (myOnlineRole === 2) syncOnline({ type: 'PROFILE', player: 2, name: p2Name, rate: myRating });
   });
 }
 
@@ -261,62 +276,112 @@ applyCustomStageBtn.addEventListener('click', () => {
   }
 });
 
+// 対戦モード切り替え（ローカル / 合言葉 / ランダムマッチ）
 playModeSelect.addEventListener('change', () => {
-  const isOnline = playModeSelect.value === 'online';
-  roomPassInput.disabled = !isOnline;
-  connectBtn.disabled = !isOnline;
-  connStatus.textContent = isOnline ? '合言葉を入力して接続' : 'ローカル待機中';
+  const mode = playModeSelect.value;
+  if (peer) { peer.destroy(); peer = null; conn = null; }
+  p1MatchRate = null;
+  p2MatchRate = null;
+  updateRatingDisplay();
+
+  if (mode === 'local') {
+    roomPassInput.disabled = true;
+    connectBtn.disabled = true;
+    connStatus.textContent = 'ローカル待機中';
+  } else if (mode === 'online') {
+    roomPassInput.disabled = false;
+    connectBtn.disabled = false;
+    connStatus.textContent = '合言葉を入力して接続';
+  } else if (mode === 'random') {
+    roomPassInput.disabled = true;
+    connectBtn.disabled = false;
+    connStatus.textContent = '「接続 / 検索」でランダム対戦相手を探します';
+  }
+
   const p2Group = document.getElementById('p2-dpad-group');
-  if (p2Group) p2Group.style.display = isOnline ? 'none' : 'flex';
+  if (p2Group) p2Group.style.display = (mode !== 'local') ? 'none' : 'flex';
 });
 
+// 日本語・記号の合言葉でもPeerJSでエラーにならない安全なID変換
+function encodeSafeRoomId(rawPass) {
+  const hex = Array.from(new TextEncoder().encode(rawPass))
+    .map(b => b.toString(16).padStart(2, '0')).join('');
+  return 'tofu-battle-v2-' + hex;
+}
+
+// 合言葉ルーム接続 ＆ ランダムマッチ接続処理
 connectBtn.addEventListener('click', () => {
-  const pass = roomPassInput.value.trim();
-  if (!pass) return;
+  const mode = playModeSelect.value;
+  if (mode === 'local') return;
+
+  let roomId = '';
+  let label = '';
+
+  if (mode === 'online') {
+    const pass = roomPassInput.value.trim();
+    if (!pass) {
+      connStatus.textContent = '※合言葉を入力してください';
+      return;
+    }
+    roomId = encodeSafeRoomId(pass);
+    label = `ルーム「${pass}」`;
+  } else if (mode === 'random') {
+    // ランダムマッチ用グローバル待機ロビーID
+    roomId = 'tofu-battle-v2-random-lobby-01';
+    label = 'ランダムマッチ';
+  }
+
   if (peer) peer.destroy();
+  connStatus.textContent = `${label} 接続中...`;
 
-  const roomId = 'tofu-rhythm-battle-room-' + pass;
-  connStatus.textContent = `ルーム「${pass}」に接続中...`;
-
-  peer = new Peer(roomId);
+  peer = new Peer(roomId, { debug: 1 });
 
   peer.on('open', () => {
     myOnlineRole = 1;
-    connStatus.textContent = `ルーム「${pass}」作成完了！相手の入室待ち(あなたは1P)`;
+    p1MatchRate = myRating;
+    connStatus.textContent = mode === 'random'
+      ? `対戦相手を募集中... (あなたは1P)`
+      : `${label} 作成完了！相手の入室待ち(あなたは1P)`;
   });
 
   peer.on('connection', (incomingConn) => {
     conn = incomingConn;
     setupPeerEvents();
     conn.on('open', () => {
-      connStatus.textContent = `2Pが入室しました！バトル開始できます`;
-      syncOnline({ type: 'PROFILE', player: 1, name: p1Name, rate: p1Rating });
+      connStatus.textContent = `マッチング成立！(あなたは1P) BATTLE START!で開始`;
+      const myName1 = p1NameInput ? p1NameInput.value.trim() || '1P豆腐' : p1Name;
+      syncOnline({ type: 'PROFILE', player: 1, name: myName1, rate: myRating });
       syncOnline({ type: 'CTRL_MODE', player: 1, mode: p1ControlMode });
       syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
       syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
       syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
+      updateRatingDisplay();
     });
   });
 
   peer.on('error', (err) => {
     if (err.type === 'unavailable-id') {
+      // すでに1P（ホスト）が待機中なので、2P（ゲスト）として接続する
       peer.destroy();
-      peer = new Peer();
+      peer = new Peer({ debug: 1 });
       peer.on('open', () => {
         myOnlineRole = 2;
-        conn = peer.connect(roomId);
+        p2MatchRate = myRating;
+        conn = peer.connect(roomId, { reliable: true });
         setupPeerEvents();
         conn.on('open', () => {
-          connStatus.textContent = `ルーム「${pass}」に入室完了！(あなたは2P)`;
-          syncOnline({ type: 'PROFILE', player: 2, name: p2Name, rate: p2Rating });
+          connStatus.textContent = `マッチング成立！(あなたは2P) 対戦準備完了！`;
+          const myName2 = p2NameInput ? p2NameInput.value.trim() || '2P豆腐' : p2Name;
+          syncOnline({ type: 'PROFILE', player: 2, name: myName2, rate: myRating });
           syncOnline({ type: 'CTRL_MODE', player: 2, mode: p2ControlMode });
           syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
           syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
           syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
+          updateRatingDisplay();
         });
       });
     } else {
-      connStatus.textContent = `通信エラー: 別の合言葉で試してください`;
+      connStatus.textContent = `接続エラー(${err.type}): もう一度押してください`;
     }
   });
 });
@@ -337,8 +402,8 @@ function setupPeerEvents() {
       target.dataset[msg.part] = msg.val;
       updateSkillDescUI(Number(msg.player));
     } else if (msg.type === 'PROFILE') {
-      if (msg.player === 1) { p1Name = msg.name; p1Rating = msg.rate; }
-      else { p2Name = msg.name; p2Rating = msg.rate; }
+      if (msg.player === 1) { p1Name = msg.name; p1MatchRate = msg.rate; }
+      else { p2Name = msg.name; p2MatchRate = msg.rate; }
       updateRatingDisplay();
     } else if (msg.type === 'CTRL_MODE') {
       if (msg.player === 1) { p1ControlMode = msg.mode; if (p1ControlSelect) p1ControlSelect.value = msg.mode; }
@@ -350,11 +415,14 @@ function setupPeerEvents() {
 
   conn.on('close', () => {
     connStatus.textContent = `相手との接続が切れました`;
+    p1MatchRate = null;
+    p2MatchRate = null;
+    updateRatingDisplay();
   });
 }
 
 function syncOnline(data) {
-  if (playModeSelect.value === 'online' && conn && conn.open) conn.send(data);
+  if (playModeSelect.value !== 'local' && conn && conn.open) conn.send(data);
 }
 startBtn.addEventListener('click', startBattle);
 
@@ -376,7 +444,6 @@ function initBattleState() {
   p1PassPowerBuff = false;
   p2PassPowerBuff = false;
 
-  // モダン操作選択時はバトル開始直後からマイリズム状態（初心者アシスト）を付与
   p1Rhythm = { lastTime: 0, prevInterval: 0, combo: p1ControlMode === 'modern' ? 1 : 0, active: p1ControlMode === 'modern' };
   p2Rhythm = { lastTime: 0, prevInterval: 0, combo: p2ControlMode === 'modern' ? 1 : 0, active: p2ControlMode === 'modern' };
 
@@ -385,13 +452,13 @@ function initBattleState() {
   updateHpUI();
   updateChargeUI();
   updateRoleBadges();
+  updateRatingDisplay();
   isPlaying = true;
   lastFrameTime = performance.now();
   prepareNextStep('LEAD');
   loop();
 }
 
-// マイリズム判定（クラシック: 誤差±18% / モダン: 誤差±45%の超緩和判定）
 function recordPlayerRhythm(playerNum) {
   const now = performance.now();
   const state = playerNum === 1 ? p1Rhythm : p2Rhythm;
@@ -504,7 +571,7 @@ window.addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
 
   let player = null, dir = null;
-  if (playModeSelect.value === 'online') {
+  if (playModeSelect.value !== 'local') {
     dir = P1_KEYS[e.code] || P2_KEYS[e.code];
     player = myOnlineRole;
   } else {
@@ -525,7 +592,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
   if (!isPlaying) return;
   let player = null, dir = null;
-  if (playModeSelect.value === 'online') {
+  if (playModeSelect.value !== 'local') {
     dir = P1_KEYS[e.code] || P2_KEYS[e.code];
     player = myOnlineRole;
   } else {
@@ -654,9 +721,7 @@ function calcSkillDamage(baseDmg, atkPlayer, defPlayer, context) {
   const atkMode = atkPlayer === 1 ? p1ControlMode : p2ControlMode;
   let dmg = baseDmg;
 
-  // モダン操作選択時は緩い判定と引き換えに基本火力 -1
   if (atkMode === 'modern') dmg -= 1;
-
   if (atkRhythm.active) dmg += 3;
 
   if (atkTofu.dataset.skin === 'chili') dmg += 3;
@@ -812,6 +877,7 @@ function animateAttack(atkPlayer, defPlayer, impactLevel = 0) {
   triggerImpactEffect(defPlayer, impactLevel);
 }
 
+// 勝敗終了＆統一マイレート変動（オンライン接続中のみ変動）
 function finishBattle() {
   isPlaying = false;
   p1HoldingDir = null;
@@ -821,25 +887,24 @@ function finishBattle() {
   phaseText.textContent = `${winner} WIN!!`;
   centerPrompt.textContent = `${winner} VICTORY!`;
 
-  const isConnectedOnline = (playModeSelect.value === 'online' && conn && conn.open);
+  const isConnectedOnline = (playModeSelect.value !== 'local' && conn && conn.open);
 
-  if (isConnectedOnline) {
-    const expected1 = 1 / (1 + Math.pow(10, (p2Rating - p1Rating) / 400));
+  if (isConnectedOnline && p1MatchRate !== null && p2MatchRate !== null) {
+    const expected1 = 1 / (1 + Math.pow(10, (p2MatchRate - p1MatchRate) / 400));
     const delta = Math.round(32 * ((p1Won ? 1 : 0) - expected1));
-    p1Rating = Math.max(100, p1Rating + delta);
-    p2Rating = Math.max(100, p2Rating - delta);
 
-    if (myOnlineRole === 1) localStorage.setItem('tofu_p1_rate', p1Rating);
-    else localStorage.setItem('tofu_p2_rate', p2Rating);
+    p1MatchRate = Math.max(100, p1MatchRate + delta);
+    p2MatchRate = Math.max(100, p2MatchRate - delta);
+
+    myRating = myOnlineRole === 1 ? p1MatchRate : p2MatchRate;
+    localStorage.setItem('tofu_my_rate', myRating);
 
     updateRatingDisplay();
-    const s1 = delta >= 0 ? '+' : '';
-    const s2 = -delta >= 0 ? '+' : '';
-    subText.textContent = `レート変動: ${p1Name} (${s1}${delta}) / ${p2Name} (${s2}${-delta})`;
-  } else if (playModeSelect.value === 'online') {
-    subText.textContent = '※相手未接続のためレート変動なし（1人練習扱い）';
+    const myDelta = myOnlineRole === 1 ? delta : -delta;
+    const sign = myDelta >= 0 ? '+' : '';
+    subText.textContent = `レート結果: あなた (${sign}${myDelta} ? R${myRating})`;
   } else {
-    subText.textContent = 'ローカル練習（レート変動なし） / BATTLE START! で再戦';
+    subText.textContent = '練習モード（レート変動なし） / BATTLE START! で再戦';
   }
 
   playTone(523, 'sine', 0.12);
@@ -849,7 +914,7 @@ function finishBattle() {
 
 function pressVirtualButton(player, dir) {
   if (!isPlaying) return;
-  const targetPlayer = (playModeSelect.value === 'online') ? myOnlineRole : player;
+  const targetPlayer = (playModeSelect.value !== 'local') ? myOnlineRole : player;
   if (targetPlayer === 1) p1HoldingDir = dir;
   else p2HoldingDir = dir;
   syncOnline({ type: 'HOLD', player: targetPlayer, dir });
@@ -860,7 +925,7 @@ function pressVirtualButton(player, dir) {
 
 function releaseVirtualButton(player, dir) {
   if (!isPlaying) return;
-  const targetPlayer = (playModeSelect.value === 'online') ? myOnlineRole : player;
+  const targetPlayer = (playModeSelect.value !== 'local') ? myOnlineRole : player;
   const currentCharge = targetPlayer === 1 ? p1Charge : p2Charge;
   const wasHolding = targetPlayer === 1 ? p1HoldingDir : p2HoldingDir;
 
