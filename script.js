@@ -13,6 +13,8 @@ const phaseText = document.getElementById('phase-text');
 const subText = document.getElementById('sub-text');
 const centerPrompt = document.getElementById('center-prompt');
 const pulseRing = document.getElementById('pulse-ring');
+const impactFxEl = document.getElementById('impact-fx');
+const arenaEl = document.getElementById('arena');
 
 const startBtn = document.getElementById('start-btn');
 const stageBtns = document.querySelectorAll('.stage-btn');
@@ -25,16 +27,18 @@ const roomPassInput = document.getElementById('room-pass');
 const connectBtn = document.getElementById('connect-btn');
 const connStatus = document.getElementById('conn-status');
 
-// ユーザーネーム関連要素
 const p1NameInput = document.getElementById('p1-name-input');
 const p2NameInput = document.getElementById('p2-name-input');
 const p1NameDisplay = document.getElementById('p1-name-display');
 const p2NameDisplay = document.getElementById('p2-name-display');
+const p1SkillDesc = document.getElementById('p1-skill-desc');
+const p2SkillDesc = document.getElementById('p2-skill-desc');
 
 let p1Name = localStorage.getItem('tofu_p1_name') || '1P豆腐';
 let p2Name = localStorage.getItem('tofu_p2_name') || '2P豆腐';
+let p1Rating = Number(localStorage.getItem('tofu_p1_rate')) || 1500;
+let p2Rating = Number(localStorage.getItem('tofu_p2_rate')) || 1500;
 
-// ゲーム設定・状態
 let bpm = 125;
 let rhythmPattern = new Array(1, 1, 1, 1);
 let patternIndex = 0;
@@ -60,10 +64,14 @@ let p2HoldingDir = null;
 let p1Charge = 0;
 let p2Charge = 0;
 
-// ブラウザ標準 WebSocket 直接通信用
-let ws = null;
-let roomTopic = '';
-const myClientId = 'tofu_' + Math.random().toString(36).substring(2, 10);
+// パーツ特殊効果用の状態フラグ
+let p1GuardSpeedBuff = false; // ハチマキ用：防御成功後のチャージ速度アップ
+let p2GuardSpeedBuff = false;
+let p1PassPowerBuff = false;  // アクセサリーなし用：パス後の攻撃力アップ
+let p2PassPowerBuff = false;
+
+let peer = null;
+let conn = null;
 let myOnlineRole = 1;
 
 const P1_KEYS = { KeyW: 'UP', KeyS: 'DOWN', KeyA: 'LEFT', KeyD: 'RIGHT' };
@@ -71,7 +79,7 @@ const P2_KEYS = { ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRigh
 const SYMBOLS = { UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→' };
 const OPPOSITE = { UP: 'DOWN', DOWN: 'UP', LEFT: 'RIGHT', RIGHT: 'LEFT' };
 
-// サウンド生成
+// サウンド生成（通常ビープ＋重低音インパクト音）
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 function playTone(freq, type = 'sine', dur = 0.08) {
   if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -86,44 +94,127 @@ function playTone(freq, type = 'sine', dur = 0.08) {
   osc.stop(audioCtx.currentTime + dur);
 }
 
-// ユーザーネーム初期反映＆入力イベント
-if (p1NameInput && p1NameDisplay) {
+// 半チャージ・全チャージ用の重い衝撃サウンド
+function playHeavyImpactSound(level) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const now = audioCtx.currentTime;
+
+  if (level === 0) {
+    playTone(160, 'sawtooth', 0.15);
+    return;
+  }
+
+  // 1. 腹に響く重低音サブベース（周波数急降下）
+  const subOsc = audioCtx.createOscillator();
+  const subGain = audioCtx.createGain();
+  subOsc.type = level === 2 ? 'sawtooth' : 'triangle';
+  subOsc.frequency.setValueAtTime(level === 2 ? 150 : 125, now);
+  subOsc.frequency.exponentialRampToValueAtTime(level === 2 ? 28 : 42, now + (level === 2 ? 0.35 : 0.24));
+
+  subGain.gain.setValueAtTime(level === 2 ? 0.65 : 0.45, now);
+  subGain.gain.exponentialRampToValueAtTime(0.001, now + (level === 2 ? 0.38 : 0.26));
+
+  subOsc.connect(subGain);
+  subGain.connect(audioCtx.destination);
+  subOsc.start(now);
+  subOsc.stop(now + (level === 2 ? 0.38 : 0.26));
+
+  // 2. 全チャージ時は爆発ノイズ（地響き）も重ねる
+  if (level === 2) {
+    const bufferSize = Math.floor(audioCtx.sampleRate * 0.32);
+    const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const noise = audioCtx.createBufferSource();
+    noise.buffer = noiseBuffer;
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(75, now + 0.32);
+
+    const nGain = audioCtx.createGain();
+    nGain.gain.setValueAtTime(0.55, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(audioCtx.destination);
+    noise.start(now);
+  }
+}
+// レート連動・称号判定
+function getRankTitle(rate) {
+  if (rate >= 1800) return '【豆腐神】';
+  if (rate >= 1650) return '【豆腐師範】';
+  if (rate >= 1550) return '【黒帯豆腐】';
+  if (rate >= 1450) return '【一人前豆腐】';
+  if (rate >= 1350) return '【見習い豆腐】';
+  return '【崩れ豆腐】';
+}
+
+function updateRatingDisplay() {
+  if (p1NameDisplay) p1NameDisplay.textContent = `${getRankTitle(p1Rating)}${p1Name} (R${p1Rating})`;
+  if (p2NameDisplay) p2NameDisplay.textContent = `${getRankTitle(p2Rating)}${p2Name} (R${p2Rating})`;
+}
+updateRatingDisplay();
+
+// アバターパーツ毎の特殊スキル説明更新
+const PART_SKILLS = {
+  skin: { white: '標準', fried: '被ダメ-2', matcha: '防御時HP+4', sesame: '溜め速度+20%', chili: '全火力+3' },
+  eyes: { normal: '標準', angry: '反撃+5', chill: 'ミス被ダメ-3', star: '全溜め+7' },
+  acc:  { band: '防御で溜め加速', crown: '初期溜め50%', glasses: '半溜め+4', none: 'パス後火力+3' }
+};
+
+function updateSkillDescUI(playerNum) {
+  const tofu = playerNum === 1 ? p1Tofu : p2Tofu;
+  const descEl = playerNum === 1 ? p1SkillDesc : p2SkillDesc;
+  if (!tofu || !descEl) return;
+  const s1 = PART_SKILLS.skin[tofu.dataset.skin] || '標準';
+  const s2 = PART_SKILLS.eyes[tofu.dataset.eyes] || '標準';
+  const s3 = PART_SKILLS.acc[tofu.dataset.acc] || '標準';
+  descEl.textContent = `スキル: ${s1} / ${s2} / ${s3}`;
+}
+updateSkillDescUI(1);
+updateSkillDescUI(2);
+
+if (p1NameInput) {
   p1NameInput.value = p1Name;
-  p1NameDisplay.textContent = p1Name;
   p1NameInput.addEventListener('input', () => {
     p1Name = p1NameInput.value.trim() || '1P豆腐';
-    p1NameDisplay.textContent = p1Name;
     localStorage.setItem('tofu_p1_name', p1Name);
-    syncOnline({ type: 'NAME', player: 1, name: p1Name });
+    updateRatingDisplay();
+    syncOnline({ type: 'PROFILE', player: 1, name: p1Name, rate: p1Rating });
   });
 }
 
-if (p2NameInput && p2NameDisplay) {
+if (p2NameInput) {
   p2NameInput.value = p2Name;
-  p2NameDisplay.textContent = p2Name;
   p2NameInput.addEventListener('input', () => {
     p2Name = p2NameInput.value.trim() || '2P豆腐';
-    p2NameDisplay.textContent = p2Name;
     localStorage.setItem('tofu_p2_name', p2Name);
-    syncOnline({ type: 'NAME', player: 2, name: p2Name });
+    updateRatingDisplay();
+    syncOnline({ type: 'PROFILE', player: 2, name: p2Name, rate: p2Rating });
   });
 }
 
 function getPlayerName(playerNum) {
   return playerNum === 1 ? p1Name : p2Name;
 }
-// アバターカスタム反映
+
 document.querySelectorAll('.avatar-opt').forEach(sel => {
   sel.addEventListener('change', () => {
     const p = sel.dataset.player;
     const part = sel.dataset.part;
     const target = p === '1' ? p1Tofu : p2Tofu;
     target.dataset[part] = sel.value;
+    updateSkillDescUI(Number(p));
     syncOnline({ type: 'AVATAR', player: p, part, val: sel.value });
   });
 });
 
-// ステージ選択＆カスタム
 stageBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     stageBtns.forEach(b => b.classList.remove('active'));
@@ -150,7 +241,6 @@ applyCustomStageBtn.addEventListener('click', () => {
   }
 });
 
-// オンラインパスワード接続設定（ホスト1P完全同期方式）
 playModeSelect.addEventListener('change', () => {
   const isOnline = playModeSelect.value === 'online';
   roomPassInput.disabled = !isOnline;
@@ -160,132 +250,85 @@ playModeSelect.addEventListener('change', () => {
   if (p2Group) p2Group.style.display = isOnline ? 'none' : 'flex';
 });
 
-function encodeMqttStr(str) {
-  const bytes = new TextEncoder().encode(str);
-  const out = new Uint8Array(2 + bytes.length);
-  out[0] = (bytes.length >> 8) & 0xff;
-  out[1] = bytes.length & 0xff;
-  out.set(bytes, 2);
-  return out;
-}
-
-function concatBytes(...arrays) {
-  const total = arrays.reduce((sum, a) => sum + a.length, 0);
-  const res = new Uint8Array(total);
-  let offset = 0;
-  for (const a of arrays) { res.set(a, offset); offset += a.length; }
-  return res;
-}
-
-function encodeRemLen(len) {
-  const bytes = [];
-  do {
-    let b = len % 128;
-    len = Math.floor(len / 128);
-    if (len > 0) b |= 128;
-    bytes.push(b);
-  } while (len > 0);
-  return new Uint8Array(bytes);
-}
-
-function sendMqttConnect(socket, clientId) {
-  const proto = encodeMqttStr('MQTT');
-  const header = new Uint8Array([4, 2, 0, 60]);
-  const payload = encodeMqttStr(clientId);
-  const body = concatBytes(proto, header, payload);
-  socket.send(concatBytes(new Uint8Array([0x10]), encodeRemLen(body.length), body));
-}
-
-function sendMqttSubscribe(socket, topic) {
-  const body = concatBytes(new Uint8Array([0, 1]), encodeMqttStr(topic), new Uint8Array([0]));
-  socket.send(concatBytes(new Uint8Array([0x82]), encodeRemLen(body.length), body));
-}
-
-function sendMqttPublish(socket, topic, messageStr) {
-  const body = concatBytes(encodeMqttStr(topic), new TextEncoder().encode(messageStr));
-  socket.send(concatBytes(new Uint8Array([0x30]), encodeRemLen(body.length), body));
-}
-
 connectBtn.addEventListener('click', () => {
-  const rawPass = roomPassInput.value.trim();
-  if (!rawPass) { connStatus.textContent = '合言葉を入力してください！'; return; }
-  if (ws) ws.close();
+  const pass = roomPassInput.value.trim();
+  if (!pass) return;
+  if (peer) peer.destroy();
 
-  roomTopic = 'tofu_rhythm_jp/' + encodeURIComponent(rawPass);
-  connStatus.textContent = `サーバー接続中...`;
+  const roomId = 'tofu-rhythm-battle-room-' + pass;
+  connStatus.textContent = `ルーム「${pass}」に接続中...`;
 
-  ws = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
-  ws.binaryType = 'arraybuffer';
+  peer = new Peer(roomId);
 
-  ws.onopen = () => sendMqttConnect(ws, myClientId);
+  peer.on('open', () => {
+    myOnlineRole = 1;
+    connStatus.textContent = `ルーム「${pass}」作成完了！相手の入室待ち(あなたは1P)`;
+  });
 
-  ws.onmessage = (event) => {
-    const data = new Uint8Array(event.data);
-    const packetType = data[0] >> 4;
+  peer.on('connection', (incomingConn) => {
+    conn = incomingConn;
+    setupPeerEvents();
+    conn.on('open', () => {
+      connStatus.textContent = `2Pが入室しました！バトル開始できます`;
+      syncOnline({ type: 'PROFILE', player: 1, name: p1Name, rate: p1Rating });
+      syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
+      syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
+      syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
+    });
+  });
 
-    if (packetType === 2) {
-      sendMqttSubscribe(ws, roomTopic);
-      myOnlineRole = 1;
-      connStatus.textContent = `【1P待機中】合言葉「${rawPass}」で入室待ち...`;
-      setTimeout(() => syncOnline({ type: 'HELLO' }), 200);
-    } else if (packetType === 3) {
-      const text = new TextDecoder().decode(data);
-      const jsonStart = text.indexOf('{');
-      if (jsonStart === -1) return;
-      let msg;
-      try { msg = JSON.parse(text.slice(jsonStart)); } catch (e) { return; }
-      if (msg.sender === myClientId) return;
-
-      if (msg.type === 'HELLO') {
-        myOnlineRole = 1;
-        connStatus.textContent = `マッチング成功！2Pが入室しました（あなたは1P）`;
-        syncOnline({ type: 'WELCOME' });
-        syncOnline({ type: 'NAME', player: 1, name: p1Name });
-        syncOnline({ type: 'AVATAR', player: '1', part: 'skin', val: p1Tofu.dataset.skin });
-        syncOnline({ type: 'AVATAR', player: '1', part: 'eyes', val: p1Tofu.dataset.eyes });
-        syncOnline({ type: 'AVATAR', player: '1', part: 'acc', val: p1Tofu.dataset.acc });
-      } else if (msg.type === 'WELCOME') {
+  peer.on('error', (err) => {
+    if (err.type === 'unavailable-id') {
+      peer.destroy();
+      peer = new Peer();
+      peer.on('open', () => {
         myOnlineRole = 2;
-        connStatus.textContent = `マッチング成功！入室完了（あなたは2P）`;
-        syncOnline({ type: 'NAME', player: 2, name: p2Name });
-        syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
-        syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
-        syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
-      } else if (msg.type === 'START') {
-        bpm = msg.bpm;
-        rhythmPattern = msg.rhythmPattern;
-        initBattleState();
-      } else if (msg.type === 'INPUT') {
-        handlePlayerInput(msg.player, msg.dir, msg.chargeLevel, true);
-      } else if (msg.type === 'HOLD') {
-        if (msg.player === 1) p1HoldingDir = msg.dir;
-        else p2HoldingDir = msg.dir;
-      } else if (msg.type === 'SYNC_STEP') {
-        attacker = msg.attacker;
-        updateRoleBadges();
-        prepareNextStep(msg.nextPhase, true);
-      } else if (msg.type === 'TURN_RESULT') {
-        applySyncedTurnResult(msg);
-      } else if (msg.type === 'AVATAR') {
-        const target = msg.player === '1' ? p1Tofu : p2Tofu;
-        target.dataset[msg.part] = msg.val;
-      } else if (msg.type === 'NAME') {
-        if (msg.player === 1) { p1Name = msg.name; if (p1NameDisplay) p1NameDisplay.textContent = p1Name; }
-        else { p2Name = msg.name; if (p2NameDisplay) p2NameDisplay.textContent = p2Name; }
-      }
+        conn = peer.connect(roomId);
+        setupPeerEvents();
+        conn.on('open', () => {
+          connStatus.textContent = `ルーム「${pass}」に入室完了！(あなたは2P)`;
+          syncOnline({ type: 'PROFILE', player: 2, name: p2Name, rate: p2Rating });
+          syncOnline({ type: 'AVATAR', player: '2', part: 'skin', val: p2Tofu.dataset.skin });
+          syncOnline({ type: 'AVATAR', player: '2', part: 'eyes', val: p2Tofu.dataset.eyes });
+          syncOnline({ type: 'AVATAR', player: '2', part: 'acc', val: p2Tofu.dataset.acc });
+        });
+      });
+    } else {
+      connStatus.textContent = `通信エラー: 別の合言葉で試してください`;
     }
-  };
-
-  ws.onerror = () => { connStatus.textContent = `サーバー接続エラー：再試行してください`; };
+  });
 });
 
-function syncOnline(data) {
-  if (playModeSelect.value === 'online' && ws && ws.readyState === WebSocket.OPEN && roomTopic) {
-    data.sender = myClientId;
-    sendMqttPublish(ws, roomTopic, JSON.stringify(data));
-  }
+function setupPeerEvents() {
+  conn.on('data', (msg) => {
+    if (msg.type === 'START') {
+      bpm = msg.bpm;
+      rhythmPattern = msg.rhythmPattern;
+      initBattleState();
+    } else if (msg.type === 'INPUT') {
+      handlePlayerInput(msg.player, msg.dir, msg.chargeLevel, true);
+    } else if (msg.type === 'HOLD') {
+      if (msg.player === 1) p1HoldingDir = msg.dir;
+      else p2HoldingDir = msg.dir;
+    } else if (msg.type === 'AVATAR') {
+      const target = msg.player === '1' ? p1Tofu : p2Tofu;
+      target.dataset[msg.part] = msg.val;
+      updateSkillDescUI(Number(msg.player));
+    } else if (msg.type === 'PROFILE') {
+      if (msg.player === 1) { p1Name = msg.name; p1Rating = msg.rate; }
+      else { p2Name = msg.name; p2Rating = msg.rate; }
+      updateRatingDisplay();
+    }
+  });
+
+  conn.on('close', () => {
+    connStatus.textContent = `相手との接続が切れました`;
+  });
 }
 
+function syncOnline(data) {
+  if (playModeSelect.value === 'online' && conn && conn.open) conn.send(data);
+}
 startBtn.addEventListener('click', startBattle);
 
 function startBattle() {
@@ -297,10 +340,15 @@ function initBattleState() {
   cancelAnimationFrame(animId);
   p1Hp = 100;
   p2Hp = 100;
-  p1Charge = 0;
-  p2Charge = 0;
+  // 王冠（crown）装備時は初期チャージ50%でスタート
+  p1Charge = p1Tofu.dataset.acc === 'crown' ? 50 : 0;
+  p2Charge = p2Tofu.dataset.acc === 'crown' ? 50 : 0;
   p1HoldingDir = null;
   p2HoldingDir = null;
+  p1GuardSpeedBuff = false;
+  p2GuardSpeedBuff = false;
+  p1PassPowerBuff = false;
+  p2PassPowerBuff = false;
   attacker = 1;
   patternIndex = 0;
   updateHpUI();
@@ -308,13 +356,13 @@ function initBattleState() {
   updateRoleBadges();
   isPlaying = true;
   lastFrameTime = performance.now();
-  prepareNextStep('LEAD', false);
+  prepareNextStep('LEAD');
   loop();
 }
 
 function updateHpUI() {
-  p1HpEl.style.width = Math.max(0, p1Hp) + '%';
-  p2HpEl.style.width = Math.max(0, p2Hp) + '%';
+  p1HpEl.style.width = Math.min(100, Math.max(0, p1Hp)) + '%';
+  p2HpEl.style.width = Math.min(100, Math.max(0, p2Hp)) + '%';
 }
 
 function updateChargeUI() {
@@ -322,8 +370,11 @@ function updateChargeUI() {
   if (p2ChargeEl) p2ChargeEl.style.width = Math.min(100, p2Charge) + '%';
   p1Tofu.classList.toggle('charging-aura', p1HoldingDir !== null && p1Charge < 100);
   p1Tofu.classList.toggle('max-charged', p1Charge >= 100);
+  p1Tofu.classList.toggle('speed-buffed', p1GuardSpeedBuff);
+
   p2Tofu.classList.toggle('charging-aura', p2HoldingDir !== null && p2Charge < 100);
   p2Tofu.classList.toggle('max-charged', p2Charge >= 100);
+  p2Tofu.classList.toggle('speed-buffed', p2GuardSpeedBuff);
 }
 
 function updateRoleBadges() {
@@ -339,7 +390,8 @@ function updateRoleBadges() {
     p1RoleEl.className = 'role-badge defender';
   }
 }
-function prepareNextStep(nextPhase, isFromHost) {
+
+function prepareNextStep(nextPhase) {
   turnPhase = nextPhase;
   const mult = rhythmPattern[patternIndex % rhythmPattern.length];
   patternIndex++;
@@ -386,10 +438,6 @@ function prepareNextStep(nextPhase, isFromHost) {
     }
   }
   stepStartTime = performance.now();
-
-  if (!isFromHost && playModeSelect.value === 'online' && myOnlineRole === 1) {
-    syncOnline({ type: 'SYNC_STEP', nextPhase: turnPhase, attacker });
-  }
 }
 
 window.addEventListener('keydown', (e) => {
@@ -442,11 +490,15 @@ window.addEventListener('keyup', (e) => {
     }
   }
 });
-
 function handlePlayerInput(player, dir, level, isFromRemote) {
   if (turnPhase === 'LEAD' && player === attacker && !leadDir) {
     leadDir = dir;
     chargeLevel = level;
+    // 攻撃確定時にハチマキの加速バフを消費
+    if (player === 1) p1GuardSpeedBuff = false;
+    else p2GuardSpeedBuff = false;
+    updateChargeUI();
+
     const box = player === 1 ? p1ActionBox : p2ActionBox;
     if (level === 2) {
       box.textContent = '★' + SYMBOLS[dir];
@@ -475,17 +527,25 @@ function loop() {
   const dt = now - lastFrameTime;
   lastFrameTime = now;
 
-  const chargeSpeed = 155 * (dt / 1000);
+  // パーツスキルによるチャージ速度計算（黒ゴマ:+20% / ハチマキ防御バフ:+45%）
+  let p1Speed = 155;
+  if (p1Tofu.dataset.skin === 'sesame') p1Speed *= 1.20;
+  if (p1GuardSpeedBuff) p1Speed *= 1.45;
+
+  let p2Speed = 155;
+  if (p2Tofu.dataset.skin === 'sesame') p2Speed *= 1.20;
+  if (p2GuardSpeedBuff) p2Speed *= 1.45;
+
   if (p1HoldingDir && p1Charge < 100) {
     const prev = p1Charge;
-    p1Charge = Math.min(100, p1Charge + chargeSpeed);
+    p1Charge = Math.min(100, p1Charge + p1Speed * (dt / 1000));
     if (prev < 50 && p1Charge >= 50) playTone(660, 'sine', 0.05);
     if (prev < 100 && p1Charge >= 100) playTone(980, 'sine', 0.08);
     updateChargeUI();
   }
   if (p2HoldingDir && p2Charge < 100) {
     const prev = p2Charge;
-    p2Charge = Math.min(100, p2Charge + chargeSpeed);
+    p2Charge = Math.min(100, p2Charge + p2Speed * (dt / 1000));
     if (prev < 50 && p2Charge >= 50) playTone(660, 'sine', 0.05);
     if (prev < 100 && p2Charge >= 100) playTone(980, 'sine', 0.08);
     updateChargeUI();
@@ -493,143 +553,214 @@ function loop() {
 
   const elapsed = now - stepStartTime;
   const progress = Math.min(elapsed / currentStepDuration, 1);
-  const size = 160 - (78 * progress);
+  const size = 145 - (69 * progress);
   pulseRing.style.width = size + 'px';
   pulseRing.style.height = size + 'px';
 
-  // 2Pも輪っかが止まらないよう自律進行し、HP確定計算だけ1P(ホスト)が行う
-  const isHostOrLocal = (playModeSelect.value === 'local') || (myOnlineRole === 1);
-
   if (elapsed >= currentStepDuration) {
     if (isFeintStep) {
-      prepareNextStep(turnPhase, !isHostOrLocal);
+      prepareNextStep(turnPhase);
     } else if (turnPhase === 'LEAD') {
       if (!leadDir) {
-        if (isHostOrLocal) {
-          attacker = attacker === 1 ? 2 : 1;
-          updateRoleBadges();
-          playTone(300, 'triangle', 0.08);
-          prepareNextStep('LEAD', false);
-          centerPrompt.textContent = 'PASS! TURN CHANGE';
-        } else {
-          // 2P側も止まらずに次のステップへ進み、1Pからの同期データで補正される
-          prepareNextStep('LEAD', true);
+        // アクセサリー「なし」装備時はパス後に攻撃力アップバフ付与
+        const passerTofu = attacker === 1 ? p1Tofu : p2Tofu;
+        if (passerTofu.dataset.acc === 'none') {
+          if (attacker === 1) p1PassPowerBuff = true;
+          else p2PassPowerBuff = true;
         }
+        attacker = attacker === 1 ? 2 : 1;
+        updateRoleBadges();
+        playTone(300, 'triangle', 0.08);
+        prepareNextStep('LEAD');
+        centerPrompt.textContent = 'PASS! TURN CHANGE';
       } else {
-        prepareNextStep('REACT', !isHostOrLocal);
+        prepareNextStep('REACT');
       }
     } else {
-      if (isHostOrLocal) {
-        if (leadDir) resolveTurn();
-        if (p1Hp <= 0 || p2Hp <= 0) { finishBattle(); return; }
-        prepareNextStep('LEAD', false);
-      } else {
-        // 2P側も輪っかを止めずに次のLEADへ進む（HP・勝敗はTURN_RESULT受信で即座に上書き）
-        prepareNextStep('LEAD', true);
-      }
+      if (leadDir) resolveTurn();
+      if (p1Hp <= 0 || p2Hp <= 0) { finishBattle(); return; }
+      prepareNextStep('LEAD');
     }
   }
   animId = requestAnimationFrame(loop);
 }
+
+// パーツスキルを反映したダメージ計算ヘルパー
+function calcSkillDamage(baseDmg, atkPlayer, defPlayer, context) {
+  const atkTofu = atkPlayer === 1 ? p1Tofu : p2Tofu;
+  const defTofu = defPlayer === 1 ? p1Tofu : p2Tofu;
+  let dmg = baseDmg;
+
+  // 攻撃側スキル
+  if (atkTofu.dataset.skin === 'chili') dmg += 3; // 唐辛子：全火力+3
+  if (context === 'COUNTER' && atkTofu.dataset.eyes === 'angry') dmg += 5; // つり目：反撃+5
+  if (context === 'NORMAL_HIT' && chargeLevel === 2 && atkTofu.dataset.eyes === 'star') dmg += 7; // キラ目：必殺+7
+  if (context === 'NORMAL_HIT' && chargeLevel === 1 && atkTofu.dataset.acc === 'glasses') dmg += 4; // メガネ：半溜め+4
+  if (context === 'NORMAL_HIT') {
+    if (atkPlayer === 1 && p1PassPowerBuff) { dmg += 3; p1PassPowerBuff = false; }
+    if (atkPlayer === 2 && p2PassPowerBuff) { dmg += 3; p2PassPowerBuff = false; }
+  }
+
+  // 防御側スキル
+  if (defTofu.dataset.skin === 'fried') dmg -= 2; // 厚揚げ：被ダメ-2
+  if (context === 'NORMAL_HIT' && defTofu.dataset.eyes === 'chill') dmg -= 3; // ジト目：反応ミス被ダメ-3
+
+  return Math.max(1, dmg);
+}
+
 function resolveTurn() {
   const defender = attacker === 1 ? 2 : 1;
-  let promptMsg = '';
-  let actionType = 'NONE';
+  const defTofu = defender === 1 ? p1Tofu : p2Tofu;
 
   if (!reactDir) {
-    const dmg = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 23 : 16);
-    dealDamage(defender, dmg);
-    animateAttack(attacker, defender);
-    actionType = attacker === 1 ? 'P1_ATK' : 'P2_ATK';
-    promptMsg = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'TOO SLOW! HIT!');
-  } else if (reactDir === OPPOSITE[leadDir]) {
-    const counterDmg = chargeLevel === 2 ? 32 : (chargeLevel === 1 ? 25 : 20);
-    dealDamage(attacker, counterDmg);
-    animateAttack(defender, attacker);
-    actionType = defender === 1 ? 'P1_ATK' : 'P2_ATK';
-    promptMsg = chargeLevel === 2 ? 'MAX COUNTER!!' : 'COUNTER!!';
+    const base = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 23 : 16);
+    const dmg = calcSkillDamage(base, attacker, defender, 'NORMAL_HIT');
+    dealDamage(defender, dmg, chargeLevel);
+    animateAttack(attacker, defender, chargeLevel);
+    centerPrompt.textContent = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'TOO SLOW! HIT!');
+    return;
+  }
+
+  if (reactDir === OPPOSITE[leadDir]) {
+    const base = chargeLevel === 2 ? 32 : (chargeLevel === 1 ? 25 : 20);
+    const dmg = calcSkillDamage(base, defender, attacker, 'COUNTER');
+    dealDamage(attacker, dmg, chargeLevel);
+    animateAttack(defender, attacker, chargeLevel);
+    centerPrompt.textContent = chargeLevel === 2 ? 'MAX COUNTER!!' : 'COUNTER!!';
     attacker = defender;
     updateRoleBadges();
   } else if (reactDir === leadDir) {
     if (chargeLevel === 2) {
-      dealDamage(defender, 18);
-      animateAttack(attacker, defender);
-      actionType = attacker === 1 ? 'P1_ATK' : 'P2_ATK';
-      promptMsg = '★GUARD CRUSH!!';
+      const dmg = calcSkillDamage(18, attacker, defender, 'GUARD_CRUSH');
+      dealDamage(defender, dmg, 2);
+      animateAttack(attacker, defender, 2);
+      centerPrompt.textContent = '★GUARD CRUSH!!';
     } else {
+      // 防御成功！パーツスキル発動
       p1Tofu.classList.add('guard-pose');
       p2Tofu.classList.add('guard-pose');
-      actionType = 'GUARD';
-      promptMsg = 'GUARD! TURN CHANGE';
+      let msg = 'GUARD! TURN CHANGE';
+
+      // 抹茶スキル：防御成功時にHP+4回復
+      if (defTofu.dataset.skin === 'matcha') {
+        if (defender === 1) p1Hp = Math.min(100, p1Hp + 4);
+        else p2Hp = Math.min(100, p2Hp + 4);
+        updateHpUI();
+        msg = 'GUARD & HEAL +4!';
+      }
+      // ハチマキスキル：防御成功時にチャージ速度アップバフ付与
+      if (defTofu.dataset.acc === 'band') {
+        if (defender === 1) p1GuardSpeedBuff = true;
+        else p2GuardSpeedBuff = true;
+        updateChargeUI();
+        msg = 'GUARD & SPEED UP!';
+      }
+
+      centerPrompt.textContent = msg;
       playTone(880, 'triangle', 0.1);
       attacker = defender;
       updateRoleBadges();
     }
   } else {
-    const dmg = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 22 : 15);
-    dealDamage(defender, dmg);
-    animateAttack(attacker, defender);
-    actionType = attacker === 1 ? 'P1_ATK' : 'P2_ATK';
-    promptMsg = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'MISS! HIT!');
-  }
-
-  centerPrompt.textContent = promptMsg;
-
-  syncOnline({
-    type: 'TURN_RESULT',
-    p1Hp,
-    p2Hp,
-    attacker,
-    actionType,
-    promptMsg
-  });
-}
-
-function applySyncedTurnResult(msg) {
-  p1Hp = msg.p1Hp;
-  p2Hp = msg.p2Hp;
-  attacker = msg.attacker;
-  updateHpUI();
-  updateRoleBadges();
-  centerPrompt.textContent = msg.promptMsg;
-
-  if (msg.actionType === 'P1_ATK') {
-    animateAttack(1, 2);
-    playTone(160, 'sawtooth', 0.15);
-  } else if (msg.actionType === 'P2_ATK') {
-    animateAttack(2, 1);
-    playTone(160, 'sawtooth', 0.15);
-  } else if (msg.actionType === 'GUARD') {
-    p1Tofu.classList.add('guard-pose');
-    p2Tofu.classList.add('guard-pose');
-    playTone(880, 'triangle', 0.1);
-  }
-
-  if (p1Hp <= 0 || p2Hp <= 0) {
-    finishBattle();
+    const base = chargeLevel === 2 ? 35 : (chargeLevel === 1 ? 22 : 15);
+    const dmg = calcSkillDamage(base, attacker, defender, 'NORMAL_HIT');
+    dealDamage(defender, dmg, chargeLevel);
+    animateAttack(attacker, defender, chargeLevel);
+    centerPrompt.textContent = chargeLevel === 2 ? '★SPECIAL HIT!!' : (chargeLevel === 1 ? '+CHARGE HIT!' : 'MISS! HIT!');
   }
 }
 
-function dealDamage(targetPlayer, amount) {
+function dealDamage(targetPlayer, amount, impactLevel = 0) {
   if (targetPlayer === 1) p1Hp -= amount;
   else p2Hp -= amount;
   updateHpUI();
-  playTone(160, 'sawtooth', 0.15);
+  playHeavyImpactSound(impactLevel);
 }
 
-function animateAttack(atkPlayer, defPlayer) {
+function triggerImpactEffect(targetPlayer, level) {
+  if (!impactFxEl || !arenaEl) return;
+
+  const posX = targetPlayer === 1 ? '22%' : '78%';
+  impactFxEl.style.left = posX;
+  impactFxEl.textContent = '';
+
+  const scale = level === 2 ? 2.15 : (level === 1 ? 1.45 : 0.95);
+  impactFxEl.style.setProperty('--boom-scale', scale);
+
+  if (level === 2) {
+    impactFxEl.style.setProperty('--burst-bg', 'radial-gradient(circle, #ffffff 15%, #ffbe0b 45%, #ff0055 95%)');
+  } else if (level === 1) {
+    impactFxEl.style.setProperty('--burst-bg', 'radial-gradient(circle, #ffffff 20%, #ffbe0b 60%, #fb5607 100%)');
+  } else {
+    impactFxEl.style.setProperty('--burst-bg', 'radial-gradient(circle, #ffffff 25%, #4cc9f0 70%, #3a86ff 100%)');
+  }
+
+  impactFxEl.classList.remove('active');
+  void impactFxEl.offsetWidth;
+  impactFxEl.classList.add('active');
+
+  const shardCount = level === 2 ? 14 : (level === 1 ? 9 : 6);
+  const maxDist = level === 2 ? 120 : (level === 1 ? 85 : 55);
+  const colors = level === 2 ? ['#ff0055', '#ffbe0b', '#ffffff'] : (level === 1 ? ['#fb5607', '#ffbe0b', '#ffffff'] : ['#4cc9f0', '#ffffff']);
+
+  for (let i = 0; i < shardCount; i++) {
+    const shard = document.createElement('div');
+    shard.className = 'burst-shard';
+    shard.style.left = posX;
+    const angle = (Math.PI * 2 * i) / shardCount + (Math.random() * 0.3);
+    const dist = maxDist * (0.6 + Math.random() * 0.5);
+    shard.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
+    shard.style.setProperty('--dy', `${Math.sin(angle) * dist}px`);
+    shard.style.background = colors[i % colors.length];
+    shard.style.width = (level === 2 ? 13 : 9) + 'px';
+    shard.style.height = (level === 2 ? 13 : 9) + 'px';
+    arenaEl.appendChild(shard);
+    setTimeout(() => shard.remove(), 430);
+  }
+
+  if (level >= 1) {
+    arenaEl.classList.remove('arena-shake');
+    void arenaEl.offsetWidth;
+    arenaEl.classList.add('arena-shake');
+  }
+}
+
+function animateAttack(atkPlayer, defPlayer, impactLevel = 0) {
   if (atkPlayer === 1) { p1Tofu.classList.add('dash-right'); p2Tofu.classList.add('hit-shake'); }
   else { p2Tofu.classList.add('dash-left'); p1Tofu.classList.add('hit-shake'); }
+  triggerImpactEffect(defPlayer, impactLevel);
 }
 
 function finishBattle() {
   isPlaying = false;
   p1HoldingDir = null;
   p2HoldingDir = null;
-  const winner = p1Hp > 0 ? p1Name : p2Name;
+  const p1Won = p1Hp > 0;
+  const winner = p1Won ? p1Name : p2Name;
   phaseText.textContent = `${winner} WIN!!`;
-  subText.textContent = 'BATTLE START! で再戦';
   centerPrompt.textContent = `${winner} VICTORY!`;
+
+  const isConnectedOnline = (playModeSelect.value === 'online' && conn && conn.open);
+
+  if (isConnectedOnline) {
+    const expected1 = 1 / (1 + Math.pow(10, (p2Rating - p1Rating) / 400));
+    const delta = Math.round(32 * ((p1Won ? 1 : 0) - expected1));
+    p1Rating = Math.max(100, p1Rating + delta);
+    p2Rating = Math.max(100, p2Rating - delta);
+
+    if (myOnlineRole === 1) localStorage.setItem('tofu_p1_rate', p1Rating);
+    else localStorage.setItem('tofu_p2_rate', p2Rating);
+
+    updateRatingDisplay();
+    const s1 = delta >= 0 ? '+' : '';
+    const s2 = -delta >= 0 ? '+' : '';
+    subText.textContent = `レート変動: ${p1Name} (${s1}${delta}) / ${p2Name} (${s2}${-delta})`;
+  } else if (playModeSelect.value === 'online') {
+    subText.textContent = '※相手未接続のためレート変動なし（1人練習扱い）';
+  } else {
+    subText.textContent = 'ローカル練習（レート変動なし） / BATTLE START! で再戦';
+  }
+
   playTone(523, 'sine', 0.12);
   setTimeout(() => playTone(659, 'sine', 0.12), 120);
   setTimeout(() => playTone(784, 'sine', 0.25), 240);
@@ -668,7 +799,6 @@ function releaseVirtualButton(player, dir) {
 document.querySelectorAll('.dpad-btn').forEach(btn => {
   const player = Number(btn.dataset.player);
   const dir = btn.dataset.dir;
-
   btn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     btn.classList.add('pressed');
